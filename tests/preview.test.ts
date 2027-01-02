@@ -1166,6 +1166,43 @@ describe('the last battle', () => {
   });
 });
 
+describe('a lamp that is about to go out', () => {
+  const board = (): Battle => {
+    const b = declare({ ...scene(['L...l', 'k....', 'R....', '....M']), goal: { kind: 'lamps' } as const }, 'wickeater', 'snuff', { dir: 0 });
+    find(b, 'wickeater').hp = 1;
+    return b;
+  };
+  const worn = (play: Inside): number[] => {
+    play.update(0);
+    return [...play.signs.fades];
+  };
+
+  it('wears a sign that goes as soon as the order that saves it is aimed, and the head line counts with it', () => {
+    const play = table(board(), 'rook');
+    const lamp = play.battle.props[0]!.id;
+    expect(worn(play)).toEqual([lamp]);
+    expect(play.shown.fades).toBe(1);
+    play.pending = { do: 'attack', id: find(play.battle, 'rook').id, attack: 'rivet', at: { x: 0, y: 1 } };
+    play.refresh();
+    expect(worn(play)).toEqual([]);
+    expect(play.shown.fades).toBe(0);
+    play.cancel();
+    expect(worn(play)).toEqual([lamp]);
+    // To end the turn saves nothing.
+    play.pending = { do: 'end' };
+    play.refresh();
+    expect(worn(play)).toEqual([lamp]);
+  });
+
+  it('has none while the creatures move', () => {
+    const play = table(board(), 'rook') as Inside & { busy: boolean };
+    play.busy = true;
+    play.refresh();
+    expect(worn(play)).toEqual([]);
+    expect(play.shown.fades).toBe(0);
+  });
+});
+
 describe('the last lamp', () => {
   /** Mara lights the only lamp. How long a wait of the view takes is counted here. */
   const lights = async (still: boolean, during: (play: Inside) => void = () => {}): Promise<number> => {

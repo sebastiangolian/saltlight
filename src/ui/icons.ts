@@ -41,6 +41,8 @@ export const ICONS = {
   tent: svg('<path d="M2 20 12 4l10 16zM12 11l-4 9M12 11l4 9"/>'),
   shield: svg('<path d="M12 2.500c3 2 5.500 2.500 8 2.500 0 8-2 13-8 16.500C6 18 4 13 4 5c2.500 0 5-.5 8-2.500z"/>'),
   dark: svg('<path d="M9 3h6M8 7h8l1 10H7zM12 3v4M6 21h12M3 3l18 18"/>'),
+  /** The flame of a lamp, struck through: it will go out. */
+  snuff: '<svg viewBox="0 0 24 24" stroke="#17121a" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M13 1.500C14 7 20 10 20 15.500A8 7.500 0 0 1 4 15.500C4 11.500 7.500 10.500 8 6.500 10 7.500 10.500 8.500 11 10 12.800 7.500 13.500 5 13 1.500z" fill="#ffb52e" stroke-width="1.8"/><path d="M12 13C12.500 15 15 16 15 18.500A3 2.800 0 0 1 9 18.500C9 16.500 11.500 15.500 12 13z" fill="#fff3c0" stroke="none"/><path d="M2.500 21.500 21.500 3.500" stroke="#fff" stroke-width="6.500"/><path d="M2.500 21.500 21.500 3.500" stroke="#c22410" stroke-width="3.600"/></svg>',
   grip: svg('<path d="M8 3h7v9l5 3v4H6V9z"/><path d="M6 19v2.500M10 19v2.500M14 19v2.500M18 19v2.500M12 6h3M12 9h3"/>'),
   salvage: svg('<path d="M4 8h16v11H4zM4 8l3-4h10l3 4M9 12h6"/>'),
   flag: '<svg class="flag" viewBox="0 0 24 24" stroke="#0c1318" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.500h3v19H4z" fill="#e9dcc0"/><path d="M7 3.500c5-2 9 2 14 .5L18 8.500l3 4.500c-5 1.500-9-2-14 0z" fill="currentColor"/></svg>',
