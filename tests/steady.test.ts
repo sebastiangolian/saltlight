@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { Difficulty } from '../src/game/campaign';
 import { GRIM, run } from '../src/game/battle';
-import { reachable } from '../src/game/board';
+import { isLit, reachable } from '../src/game/board';
 import { HELPS } from '../src/game/helps';
 import { FOES, type FoeKind } from '../src/game/kinds';
-import { ALL_MISSIONS, STORY, type Mission } from '../src/game/missions';
+import { ALL_MISSIONS, missionById, STORY, type Mission } from '../src/game/missions';
 import { createBattle, FOE_LETTERS, onLevel, recruit, thicker } from '../src/game/setup';
 import type { Battle } from '../src/game/state';
 
@@ -105,6 +105,15 @@ describe('the middle setting is harder from the ninth mission on', () => {
       expect(terrain.slice(5 * w + 1, 6 * w - 1), level).toEqual(Array(w - 2).fill('floor'));
       for (const { x, y } of props.filter(({ kind }) => kind === 'lamp')) for (const row of [y - 1, y + 1]) if (row >= 0 && row < h) expect(terrain[row * w + x], `${level} ${x},${row}`).not.toBe('water');
     }
+  });
+
+  it('every voice of the Choir stands in the light when both lamps beside them burn', () => {
+    // The one at the far end stood in the dark whatever was lit, and Wick-eaters came twice: somebody in a hurry needed 11 turns, and a player gave up in turn 5.
+    const b = begin(missionById('choir')!, 'steady');
+    const near = { ...b, units: b.units.filter(({ side }) => side === 'foe'), props: b.props.map((prop) => ({ ...prop, lit: prop.kind === 'lamp' && prop.y < 6 })) };
+    expect(near.props.filter(({ lit }) => lit)).toHaveLength(2);
+    expect(near.units.filter(({ kind }) => kind === 'choir').map((voice) => isLit(near, voice))).toEqual([true, true, true]);
+    expect(Object.values(b.waves).flat().filter((kind) => kind === 'wickeater')).toHaveLength(1);
   });
 
   it('nobody has it easier on Grim: more come there', () => {

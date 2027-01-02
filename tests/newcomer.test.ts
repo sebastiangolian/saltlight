@@ -6,6 +6,7 @@ import { helped, HELPS } from '../src/game/helps';
 import { missionById } from '../src/game/missions';
 import { createBattle, recruit } from '../src/game/setup';
 import type { Battle, Command } from '../src/game/state';
+import { run } from '../src/game/battle';
 import { foretell } from '../src/foretell';
 import { about, LESSONS, lessonText } from '../src/lessons';
 import { Play } from '../src/play';
@@ -157,6 +158,43 @@ describe('an attack that has run out', () => {
     play.choose('flare');
     play.choose('flare');
     expect(said(play)).not.toContain(number);
+  });
+});
+
+describe('a voice of the Choir that stands in the light', () => {
+  const text = 'The voice with the arrow stands in the light and does not heal. In the dark it gets 2 health back every turn.';
+  const all = LESSONS.map(({ id }) => id).filter((id) => id !== 'mends');
+  /** Mara beside the first voice, and the second one far from every light. Both have been struck, or only the one in the dark. */
+  const board = (near: number, far: number): Inside => {
+    const b = scene(['C.....C', '.M.....'], { goal: { kind: 'hunt', foe: 'choir' } });
+    const [one, two] = b.units.filter(({ kind }) => kind === 'choir');
+    [one!.hp, two!.hp] = [near, far];
+    const play = table(b, 'mara');
+    Object.assign(play.options, { learned: [...all], met: FOE_KINDS });
+    play.explain(false);
+    play.refresh();
+    play.update(0);
+    return play;
+  };
+
+  it('is pointed at once it has been struck, and that is said once', () => {
+    const play = board(5, 5);
+    expect(said(play)).toBe(text);
+    expect(play.signs.meant).toBe(play.battle.units.find(({ kind, x }) => kind === 'choir' && x === 0)!.id);
+    expect(play.options.learned).toContain('mends');
+    play.explain(false);
+    expect(play.lesson).toBeNull();
+  });
+
+  it('is not spoken of before, nor one that is only hurt in the dark', () => {
+    expect(board(9, 5).lesson).toBeNull();
+    expect(board(9, 9).lesson).toBeNull();
+  });
+
+  it('does what is said of it, and the other one too', () => {
+    const { battle } = board(5, 5);
+    const later = run(battle, { do: 'end' }).battle.units.filter(({ kind }) => kind === 'choir');
+    expect(later.map(({ x, hp }) => [x, hp])).toEqual([[0, 5], [6, 7]]);
   });
 });
 
