@@ -657,13 +657,15 @@ describe('the light bulb on the panel', () => {
       expect(play.pending !== null).toBe(moves);
       play.cancel();
       expect(play.marked.glow).toBeUndefined();
-      // Also when something was tapped in between.
-      play.ask();
-      if (moves) expect(play.shown.hint).toEqual(hint);
-      else expect(play.shown.hint!.text).toBe('That creature has to be pushed.');
-      play.settle();
-      play.ask();
-      expect(play.shown.hint!.text === hint!.text).toBe(!moves);
+      // Once it has been put away the first step comes first again: the second one alone says neither who nor what.
+      for (const away of [(): void => play.cancel(), (): void => play.settle()]) {
+        play.ask();
+        expect(play.shown.hint).toEqual(hint);
+        expect(play.shown.idea).toBe('more');
+        away();
+        play.refresh();
+        expect(play.shown.idea).toBe('waits');
+      }
     }
   });
 

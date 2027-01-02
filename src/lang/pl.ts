@@ -216,6 +216,8 @@ export const PL = {
   'There is time for a blow first, and then to walk away.': 'Można najpierw uderzyć, a dopiero potem odejść.',
   'There is still time for a blow from the new place.': 'Z nowego miejsca da się jeszcze uderzyć.',
   'Any cell is enough that nobody aims at.': 'Wystarczy pole, w które nikt nie celuje.',
+  'Any cell is enough where nothing threatens.': 'Wystarczy pole, na którym nic nie grozi.',
+  'Look for red again after the step: a blow may reach further then.': 'Po przejściu sprawdź, czy pole nie zrobiło się czerwone: cios może sięgnąć dalej.',
   'That creature has to be dragged.': 'Tego stwora trzeba przyciągnąć.',
   'That creature has to be pushed.': 'Tego stwora trzeba pchnąć.',
   'They stand in the same brine.': 'Stoją w tej samej solance.',

@@ -1,11 +1,14 @@
 import { same, spread, walk, type Cell } from './core/grid';
 import { t } from './core/lang';
-import { nightfall, run } from './game/battle';
-import { attackOf, unitById } from './game/board';
+import { allowed, nightfall, run } from './game/battle';
+import { at, attackOf, cellsOf, reachable, unitById } from './game/board';
 import { FOES, type FoeKind } from './game/kinds';
 import type { Battle, Command, Event, Prop, Unit } from './game/state';
 import { strikers, type Hint, type Spot } from './hint';
 import { after, nameOf } from './idea';
+import { hunted, isMarked, redCells, waves } from './lessons';
+
+const hpOf = (b: Battle, id: number): number => (unitById(b, id) ?? b.props.find((prop) => prop.id === id))?.hp ?? 0;
 
 /**
  * The second step of a hint, for whoever asks again about the same board: what kind of help it is that somebody can give. It is worked out
@@ -32,7 +35,12 @@ export const howOf = (b: Battle, does: readonly Command[], { kind, who, lit, hel
   /** Where the blow comes from. */
   const reach = (): ReturnType<typeof howOf> => {
     if (!blow || !info) return null;
-    const near = ['touch', 'around', 'sweep'].includes(info.shape) || walk(from, blow.at) <= 1;
+    // A shot along a line is aimed at the first cell of it, and one through brine at the nearest brine, however far away whoever it hits is.
+    const then = run(before, blow).battle;
+    const hit = before.units.filter(({ id, side, hp }) => side === 'foe' && (unitById(then, id)?.hp ?? 0) < hp);
+    const aimed = hit.find((foe) => cellsOf(foe).some((cell) => same(cell, blow.at)));
+    const cells = aimed ? cellsOf(aimed) : hit.length > 0 ? hit.flatMap(cellsOf) : [blow.at];
+    const near = ['around', 'sweep'].includes(info.shape) || (info.shape === 'touch' && !info.shock) || cells.some((cell) => walk(from, cell) <= 1);
     // Who it is stays the question where the first step has asked it.
     if (who === null) return said(blow !== first ? (near ? t('Somebody has to walk first, and then strike from close up.') : t('Somebody has to walk first, and then strike from afar.')) : near ? t('Somebody stands close enough already.') : t('It can be done from afar, without a step.'));
     if (blow !== first) return said(near ? t('First a few steps, then a blow from close up.') : t('First a few steps, then a blow from afar.'), subject);
@@ -60,15 +68,37 @@ export const howOf = (b: Battle, does: readonly Command[], { kind, who, lit, hel
     }
     if (id !== me.id && !same(saved, one)) return said(t('Somebody can be taken out of there.'));
     if (!spared[0]) return null;
-    const moved = [...last.units, ...last.props].some((thing) => thing.id !== me.id && ![...b.units, ...b.props].some((was) => was.id === thing.id && same(was, thing)));
-    if (moved) return said(t('Something can come between them.'), spared[0]);
-    return id !== me.id && walks ? said(t('{who} can stand in the way of the blow.', { who: name }), spared[0]) : null;
+    if (last.result !== 'playing') return null;
+    /** They would be worse off if this had not come to where it is now, so that is what helps them. */
+    const needs = (without: Battle): boolean => hpOf(nightfall(without).battle, id) < hpOf(then.battle, id);
+    const put = (thing: Unit | Prop): boolean => thing.id !== me.id && thing.id !== id && ![...b.units, ...b.props].some((was) => was.id === thing.id && same(was, thing));
+    if ([...last.units, ...last.props].some(put) && needs({ ...last, units: last.units.filter((unit) => !put(unit)), props: last.props.filter((prop) => !put(prop)) })) return said(t('Something can come between them.'), spared[0]);
+    return id !== me.id && walks && needs({ ...last, units: last.units.map((unit) => (unit.id === me.id ? { ...unit, x: me.x, y: me.y } : unit)) }) ? said(t('{who} can stand in the way of the blow.', { who: name }), spared[0]) : null;
   };
   /** Whoever gets hurt where they stand, and walks away. */
   const away = (): ReturnType<typeof howOf> => {
     if (!walks) return null;
     if (blow) return said(blow === first ? t('There is time for a blow first, and then to walk away.') : t('There is still time for a blow from the new place.'));
-    return does.length === 1 && kind === 'leave' ? said(t('Any cell is enough that nobody aims at.')) : null;
+    return does.length === 1 && kind === 'leave' ? anywhere() : null;
+  };
+  /** Which cells are good enough, as far as the board shows it before the step. */
+  const anywhere = (): ReturnType<typeof howOf> => {
+    const red = redCells(b, nightfall(b).events).danger;
+    const free = reachable(b, me).filter((cell) => cell.path.length > 0 && !red.has(at(b, cell)));
+    /** Those of them that cost something all the same, and whether they are red once somebody stands there. */
+    const sore = free.flatMap(({ x, y }) => {
+      const { battle: there } = run(b, { do: 'move', id: me.id, to: { x, y } });
+      const night = there.result === 'playing' ? nightfall(there) : { battle: there, events: [] };
+      return hpOf(night.battle, me.id) < me.hp ? [{ x, y, follows: redCells(there, night.events).danger.has(at(b, { x, y })) }] : [];
+    });
+    if (sore.length === 0) return said(t('Any cell is enough that nobody aims at.'));
+    // Fire, spikes, a ring, waves and a red cross are seen before the step.
+    const crossed = hunted(b, me, sore);
+    const clean = free.filter((cell) => !isMarked(b, cell) && cell.y !== waves(b) && !crossed.some((one) => same(one, cell)));
+    const plain = sore.filter((cell) => clean.some((one) => same(one, cell)));
+    if (clean.length === 0) return null;
+    if (plain.length === 0) return said(t('Any cell is enough where nothing threatens.'));
+    return plain.every(({ follows }) => follows) ? said(t('Look for red again after the step: a blow may reach further then.')) : null;
   };
   const thrown = (): ReturnType<typeof howOf> => {
     const later = subject && unitById(run(before, blow!).battle, subject.id);
@@ -95,7 +125,7 @@ export const howOf = (b: Battle, does: readonly Command[], { kind, who, lit, hel
     case 'fire': return info?.fire ? said(t('{who} can set something on fire.', { who: name }), subject) : thrown();
     case 'several': return crowd();
     case 'dare': return !blow ? null : b.dare?.kind === 'many' ? crowd() : reach();
-    case 'chest': case 'health': return blow && blow === first ? said(t('First the way there has to be cleared.')) : null;
+    case 'chest': case 'health': return blow && blow === first && walks && !allowed(b, walks) ? said(t('First the way there has to be cleared.')) : null;
     case 'wins': case 'light': case 'reach': case 'stuck': case 'help': return reach();
     default: return null;
   }

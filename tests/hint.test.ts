@@ -447,6 +447,33 @@ describe('what whoever follows it can rely on', () => {
     return { b, lead, hint, fault: untrue(b, lead.does, hint, lead.with), crew: (kind: CrewKind, does = lead.does): number => hpOf(end(does), find(b, kind).id) };
   };
 
+  const second = (name: string): string | null => { const { b, lead, hint } = onBoard(name); return howOf(b, lead.does, hint)?.text ?? null; };
+
+  it('calls a shot along a line one from afar where whoever it hits stands far away (review 47)', () => {
+    expect(second('near')).toBe('First a few steps, then a blow from afar.');
+    expect(second('near2')).toBe('It can be done from afar, without a step.');
+  });
+  it('promises no cell where a blow follows along its line, and none that the board warns of', () => {
+    expect(second('any')).toBe('Look for red again after the step: a blow may reach further then.');
+    expect(second('anyKills')).toBe('Look for red again after the step: a blow may reach further then.');
+    const b = only(scene(['.....', '.....', '..M..', '..s..', '.....'], { goal: { kind: 'survive', turns: 9 } }), 'mara', 'shuck');
+    declare(b, 'shuck', 'pinch', { dir: 0 });
+    const { id } = find(b, 'mara');
+    const does = [{ do: 'move', id, to: { x: 2, y: 1 } }] as const;
+    const says = (): string | undefined => howOf(b, does, hintOf(b, does))?.text;
+    expect(says()).toBe('Any cell is enough that nobody aims at.');
+    // A fire is no blow, and it is seen.
+    b.fire[1 * b.w + 1] = 2;
+    expect(says()).toBe('Any cell is enough where nothing threatens.');
+  });
+  it('says that something or somebody comes between only where that is what helps', () => {
+    expect(second('between')).toBe('There is still time for a blow from the new place.');
+    expect(second('stand')).toBe('First a few steps, then a blow from close up.');
+  });
+  it('speaks of a way that has to be cleared only where it is shut', () => {
+    expect(second('way')).toBeNull();
+  });
+
   it('calls a creature stopped only if something has happened to it', () => {
     expect(onBoard('stop').hint.text).toBe('Mara will get hurt here, but it need not be so bad.');
   });

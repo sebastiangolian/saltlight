@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Random } from '../src/core/random';
 import { allowed, heelIn, puller, run } from '../src/game/battle';
-import { pumpBy, unitById, wardOf } from '../src/game/board';
+import { pumpBy, unitAt, unitById, wardOf } from '../src/game/board';
 import type { AttackId } from '../src/game/attacks';
 import type { Kind } from '../src/game/kinds';
 import type { Battle, Command, Event } from '../src/game/state';
@@ -741,6 +741,75 @@ describe('a tap on a barrel', () => {
     expect(play.log).toEqual(['attack']);
   });
 
+  it('strikes it only with another tap on it: on the way there one walks, and elsewhere a tap is a new one', () => {
+    const map = ['.s...', '.o...', '.....', '.....', '.R..M'];
+    for (const key of [false, true]) {
+      /** With a finger, or with the keyboard. */
+      const tap = (play: Inside, x: number, y: number): void => {
+        play.cursor = { x, y };
+        if (key) play.key(' ');
+        else play.point({ x, y }, unitAt(play.battle, { x, y }) ?? null);
+      };
+      for (const [x, y] of [[1, 3], [1, 2], [2, 4]] as const) {
+        const play = beside(map);
+        tap(play, 1, 1);
+        expect(play.pending).toMatchObject({ do: 'attack' });
+        read(play);
+        tap(play, x, y);
+        expect(play.log).toEqual(['move']);
+        expect(play.pending).toBeNull();
+      }
+      // The creature behind it, in the same line, is aimed at or told about, and not struck. A friend is chosen.
+      const play = beside(map);
+      tap(play, 1, 1);
+      read(play);
+      tap(play, 1, 0);
+      expect(play.log).toEqual([]);
+      tap(play, 1, 1);
+      read(play);
+      tap(play, 4, 4);
+      expect(play.selected).toBe(find(play.battle, 'mara').id);
+      expect(play.log).toEqual([]);
+    }
+  });
+
+  it('strikes anywhere in the line, as ever, with an attack that somebody has chosen', () => {
+    const play = beside(['.s...', '.o...', '.....', '.....', '.R...']);
+    play.choose('rivet');
+    play.point({ x: 1, y: 1 }, null);
+    read(play);
+    play.point({ x: 1, y: 2 }, null);
+    expect(play.log).toEqual(['attack']);
+  });
+
+  it('is not set off by two quick taps, also where everybody has been met', () => {
+    const play = beside(['.s...', '.o...', '.....', '.....', '.R...']);
+    play.point({ x: 1, y: 1 }, null);
+    play.point({ x: 1, y: 1 }, null);
+    play.key(' ');
+    expect(play.log).toEqual([]);
+    expect(play.pending).toMatchObject({ do: 'attack' });
+    read(play);
+    play.point({ x: 1, y: 1 }, null);
+    expect(play.log).toEqual(['attack']);
+  });
+
+  it('proposes what is never used up, and something else only where nothing else gets there', () => {
+    const map = ['.s...', '.o...', '.....', '.....', '.R...'];
+    const proposed = (attacks: AttackId[]): Command | null => {
+      const b = scene(map);
+      Object.assign(find(b, 'rook'), { attacks, charges: { harpoon: 1 } });
+      const play = table(b, 'rook');
+      play.options.met.push('shuck');
+      play.point({ x: 1, y: 1 }, null);
+      play.point({ x: 1, y: 1 }, null);
+      expect(play.log).toEqual([]);
+      return play.pending;
+    };
+    expect(proposed(['harpoon', 'rivet'])).toMatchObject({ attack: 'rivet' });
+    expect(proposed(['harpoon'])).toMatchObject({ attack: 'harpoon' });
+  });
+
   it('only tells about it where the blow would do no good, or cost one of us', () => {
     for (const map of [['.....', '.o...', '.....', '.....', '.R..s'], ['.s...', '.o...', '.R...'], ['.s...', '.oM..', '.....', '.....', '.R...']]) {
       const play = beside(map);
@@ -748,6 +817,33 @@ describe('a tap on a barrel', () => {
       expect(play.pending).toBeNull();
       expect(play.shown.hint!.title).toBe('Barrel.');
     }
+  });
+});
+
+describe('a free cell on the way to a creature that was tapped', () => {
+  const tapped = (chosen: boolean): Inside => {
+    const play = table(scene(['.....', '.s...', '.....', '.....', '.R...']), 'rook');
+    play.options.met.push('shuck');
+    if (chosen) play.choose('rivet');
+    const shuck = find(play.battle, 'shuck');
+    play.point({ x: 1, y: 1 }, shuck);
+    expect(play.pending).toMatchObject({ do: 'attack', attack: 'rivet' });
+    read(play);
+    return play;
+  };
+
+  it('is walked to where nobody has chosen the attack, and means the blow where somebody has', () => {
+    for (const chosen of [false, true]) {
+      const play = tapped(chosen);
+      play.point({ x: 1, y: 3 }, null);
+      expect(play.log).toEqual([chosen ? 'attack' : 'move']);
+    }
+  });
+
+  it('is the creature itself where the finger is on its body', () => {
+    const play = tapped(false);
+    play.point({ x: 1, y: 2 }, find(play.battle, 'shuck'));
+    expect(play.log).toEqual(['attack']);
   });
 });
 
@@ -783,6 +879,37 @@ describe('the end of a turn', () => {
     expect(play.log).toEqual([]);
     expect(play.shown.hint!.title).toBe('Mara and Juno have not done anything yet.');
     read(play);
+    play.end();
+    expect(play.log).toEqual(['end']);
+  });
+
+  it('puts whoever of them is tapped in hand, and goes back to the board with a tap elsewhere', () => {
+    const asked = (): Inside => {
+      const b = scene(['.s...', '.....', 'MJ..R']);
+      Object.assign(find(b, 'rook'), { moved: true, acted: true });
+      const play = table(b, 'rook') as Inside & { end: () => void };
+      play.end();
+      read(play);
+      return play;
+    };
+    for (const kind of ['mara', 'juno'] as const) {
+      const play = asked();
+      const one = find(play.battle, kind);
+      play.point({ x: one.x, y: one.y }, one);
+      expect(play.pending).toBeNull();
+      expect(play.selected).toBe(one.id);
+      expect(play.log).toEqual([]);
+    }
+    const play = asked();
+    play.point({ x: 2, y: 1 }, null);
+    expect(play.pending).toBeNull();
+    expect(play.selected).toBe(find(play.battle, 'mara').id);
+    expect(play.log).toEqual([]);
+  });
+
+  it('asks nothing where the light bulb has said of this board that it can be ended', () => {
+    const play = ending();
+    play.battle.shown = { turn: 1, idea: { id: -1, does: [{ do: 'end' }] } };
     play.end();
     expect(play.log).toEqual(['end']);
   });
