@@ -327,6 +327,8 @@ export interface Marks {
   hunted?: Iterable<number>;
   /** Red, but not about whoever is chosen, and nowhere they could go: it steps back a little. */
   faint?: Iterable<number>;
+  /** Red of another blow than the one that is being looked at: most of it is gone. */
+  dim?: Iterable<number>;
   /** A ring on the open sea. */
   wet?: Iterable<number>;
   /** The cell chosen with the keyboard. */
@@ -360,7 +362,7 @@ export interface Pushed {
   faint?: boolean;
 }
 
-const LAYERS = ['walk', 'aim', 'chosen', 'danger', 'rise', 'exit', 'flood', 'path', 'reach', 'cursor', 'lit', 'hunted', 'faint', 'wet', 'stand', 'lane', 'barred'] as const;
+const LAYERS = ['walk', 'aim', 'chosen', 'danger', 'rise', 'exit', 'flood', 'path', 'reach', 'cursor', 'lit', 'hunted', 'faint', 'wet', 'stand', 'lane', 'barred', 'dim'] as const;
 
 export class Overlay {
   readonly mesh: Mesh;
@@ -412,7 +414,7 @@ export class Overlay {
           if (has(bits, 128.0)) c = mix(c, vec4(1.0, 0.5, 0.36, 1.0), inside * 0.3 * step(edge, 0.12 + 0.05 * beat));
           if (has(bits, 8.0)) {
             // On the green of a way out it takes more red.
-            float far = has(bits, 4096.0) ? 0.62 : 1.0;
+            float far = has(bits, 131072.0) ? 0.38 : has(bits, 4096.0) ? 0.62 : 1.0;
             float stripe = smoothstep(0.42, 0.5, abs(fract((vG.x + vG.y) * 2.5 - uTime * 0.35) - 0.5) + 0.22);
             c = mix(c, vec4(1.0, 0.24, 0.16, 1.0), max(frame * 0.95, inside * ((has(bits, 32.0) ? 0.5 : 0.2) + 0.32 * stripe)) * far);
             // Hatched with ink as well: not everybody sees red, but everybody sees dark lines.

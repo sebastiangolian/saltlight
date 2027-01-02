@@ -211,8 +211,8 @@ interface Part {
 }
 const red = (text: string): string => `<i class="harm">${text}</i>`;
 
-/** Friends and what is guarded come first, then the creatures. `parts` is all of it, `text` as much as fits. `atOnce`: without what it costs when the turn ends, for whoever has a sentence of their own for that. */
-export const foretell = (b: Battle, command: Extract<Command, { do: 'attack' }>, atOnce = false): { name: string; parts: string[]; text: string; dark: string } => {
+/** Friends and what is guarded come first, then the creatures. `parts` is all of it, `text` as much as fits. `cold` is the same without how much burns afterwards. `atOnce`: without what it costs when the turn ends, for whoever has a sentence of their own for that. */
+export const foretell = (b: Battle, command: Extract<Command, { do: 'attack' }>, atOnce = false): { name: string; parts: string[]; text: string; cold: string; dark: string } => {
   const unit = unitById(b, command.id)!;
   const attack = attackOf(unit, command.attack);
   const { battle: after, events } = run(b, command);
@@ -373,6 +373,7 @@ export const foretell = (b: Battle, command: Extract<Command, { do: 'attack' }>,
     name: safe(attack.name),
     parts: grouped(parts).map((part) => part.text),
     text: alight > 0 ? `${text}. ${many(alight, '{n} cell burns', '{n} cells burn')}` : text,
+    cold: text,
     dark: dark.length === 0 ? '' : [...hits.keys()].every((id) => halvedBy(events).has(id)) ? t('Half damage in the dark.') : t(dark.length > 1 ? 'Half damage in the dark for {name}.|several' : 'Half damage in the dark for {name}.', { name: listed(inDark) }),
   };
 };

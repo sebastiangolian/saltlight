@@ -137,6 +137,31 @@ const UNSURE = 450;
 /** For so many milliseconds a page that comes up at the end of a battle does not answer. */
 const LONG = 700;
 
+/**
+ * The first tap on this button asks, in its own place, and the second one is the yes, but not that of a finger that has tapped twice. What the
+ * button has said below its name gives way to the question. The page has a line for screen readers.
+ */
+const askOnce = (page: () => HTMLElement, go: string, question: string, yes: () => void): (() => void) => {
+  let sure = Infinity;
+  return () => {
+    if (sure < Infinity) {
+      if (performance.now() >= sure) yes();
+      return;
+    }
+    const button = page().querySelector<HTMLElement>(`[data-go=${go}]`)!;
+    button.style.minHeight = `${button.offsetHeight}px`;
+    button.classList.add('sure');
+    button.querySelector('small')?.remove();
+    button.insertAdjacentHTML('beforeend', `<small>${question}</small>`);
+    // A key that is held down would answer the question by itself.
+    button.addEventListener('keydown', (event) => {
+      if (event.repeat) event.preventDefault();
+    });
+    page().querySelector('[role=status]')!.textContent = question;
+    sure = performance.now() + UNSURE;
+  };
+};
+
 const wayBack = (chance: Chance | 'spent' | undefined): string =>
   chance === 'spent' ? `<p class="spent">${t('No turn is left to take back.')}</p>`
   : chance ? `<div class="turns${chance.turns.length > 3 ? ' many' : ''}" role="group" aria-label="${t('Take back')}"><span>${t('Take back to turn')}<small>${many(chance.left, 'This can be done once', '{n} times left')}</small></span>${chance.turns.map((turn) => `<button type="button" data-go="rewind" data-value="${safe(turn)}" aria-label="${t('Back to the start of turn {turn}', { turn })}" ${turn === chance.best ? 'class="big" data-first' : ''}>${safe(turn)}</button>`).join('')}</div>` : '';
@@ -226,6 +251,11 @@ const SWITCH: Record<Difficulty, string> = { calm: t('Switch to Calm'), steady: 
 const EASIER: Partial<Record<Difficulty, string>> = {
   calm: t('Too hard? More health, for what you guard too, and three turns to take back.'),
   steady: t('Too hard? Fewer creatures, and one turn to take back.'),
+};
+/** What a yes to that costs. What it brings has been said. */
+const ANEW: Partial<Record<Difficulty, string>> = {
+  calm: t('Are you sure? The mission starts again on Calm.'),
+  steady: t('Are you sure? The mission starts again on Steady.'),
 };
 const HARDER: Partial<Record<Difficulty, string>> = {
   steady: t('Three clean wins in a row. Do you want tougher creatures?'),
@@ -1033,12 +1063,15 @@ export class Screens {
   }
 
   lost(reason: string, crew: readonly CrewKind[], fates: readonly Fate[], actions: { rewind: Chance | 'spent' | undefined; again: () => void; back: () => void; /** How the goal stood, and how it is to be had. */ stood?: Stood; level?: Offer; /** Where something waits that would help here, and who says so. */ way?: Help & { go: () => void } }, where?: Where): void {
-    const { way, stood } = actions;
+    const { way, stood, level } = actions;
     this.set(where && { ...where, dark: true });
     const page = this.show('result lost', `
       ${this.cast(crew, (kind) => (kind === 'mara' || kind === 'hessel' ? 'worried' : 'surprised'))}<div class="slip">
       <h2>${t('The dark closes in')}</h2><p class="lead">${reason}</p>${stood ? `<p class="stood">${stood.text}${stood.how ? ` <span>${stood.how}</span>` : ''}</p>` : ''}${fellTo(fates)}
-      <div class="stack${actions.level?.to || way ? ' three' : ''}">${wayBack(actions.rewind)}<button type="button" ${typeof actions.rewind === 'object' ? '' : 'class="big" data-first'} data-go="again">${t('Try again')}</button><button type="button" data-go="back">${t('Leave')}</button>${way ? `<button type="button" class="offer way" data-go="way"><img src="${portrait(way.who)}" alt=""><span><b>${CREW[way.who].name}</b> ${way.way}<i>${ICONS.parcel}${t('Show on the chart')}</i></span></button>` : ''}${offer(actions.level?.to, EASIER)}</div></div>`, { ...actions, rewind: goBack(actions.rewind), way: way?.go, level: () => actions.level!.pick(actions.level!.to!) }, null);
+      <div class="stack${actions.level?.to || way ? ' three' : ''}">${wayBack(actions.rewind)}<button type="button" ${typeof actions.rewind === 'object' ? '' : 'class="big" data-first'} data-go="again">${t('Try again')}</button><button type="button" data-go="back">${t('Leave')}</button>${way ? `<button type="button" class="offer way" data-go="way"><img src="${portrait(way.who)}" alt=""><span><b>${CREW[way.who].name}</b> ${way.way}<i>${ICONS.parcel}${t('Show on the chart')}</i></span></button>` : ''}${offer(level?.to, EASIER)}</div>${level?.to ? '<p class="heard" role="status"></p>' : ''}</div>`, {
+      // It lies where "End turn" was a moment ago.
+      ...actions, rewind: goBack(actions.rewind), way: way?.go, level: level?.to ? askOnce(() => page, 'level', ANEW[level.to]!, () => level.pick(level.to!)) : undefined,
+    }, null);
     // Where the page has no room for the line about the goal, the pictures step back, and then the advice goes.
     const long = (): boolean => page.scrollHeight > page.clientHeight;
     if (stood && long()) page.classList.add('tight');
@@ -1077,29 +1110,14 @@ export class Screens {
 
   /** `asks`: beginning again costs a battle that is under way. */
   pause(settings: Settings, actions: { go: () => void; again: () => void; leave: () => void; change: (settings: Settings) => void; known: Campaign | null; level?: LevelRow; asks?: boolean }, what: 'mission' | 'riddle' | 'watch' = 'mission'): void {
-    let sure = actions.asks ? Infinity : 0;
     const page = this.show('choice menu', `
       <h2>${t('Paused')}</h2>
       <div class="stack"><button type="button" class="big" data-go="go" data-first>${t('Continue')}</button>${this.switches(settings)}
       ${levelRow(actions.level)}<button type="button" data-go="help">${t('How to play')}</button><button type="button" data-go="again">${what === 'riddle' ? t('Start this riddle again') : what === 'watch' ? t('Start a new watch') : t('Start this mission again')}</button><button type="button" data-go="leave">${t('Leave')}</button></div><p class="heard" role="status"></p>`, {
       ...actions,
-      // The second tap in the same place is the yes, but not that of a finger that has tapped twice.
-      again: () => {
-        if (sure === Infinity) {
-          const question = t('Are you sure? This battle will be lost.');
-          const button = page.querySelector('[data-go=again]')!;
-          button.classList.add('sure');
-          button.insertAdjacentHTML('beforeend', `<small>${question}</small>`);
-          page.querySelector('[role=status]')!.textContent = question;
-          sure = performance.now() + UNSURE;
-        } else if (performance.now() >= sure) actions.again();
-      },
+      again: actions.asks ? askOnce(() => page, 'again', t('Are you sure? This battle will be lost.'), actions.again) : actions.again,
       ...this.toggles(settings, actions.change, (changed) => this.pause(changed, actions, what)), help: () => this.help(() => this.pause(settings, actions, what), actions.known), level: () => actions.level!.open(),
     }, actions.go);
-    // A key that is held down would answer the question by itself.
-    page.addEventListener('keydown', (event) => {
-      if (event.repeat && (event.target as HTMLElement).dataset.go === 'again') event.preventDefault();
-    });
   }
 
   settings(settings: Settings, actions: { change: (settings: Settings) => void; back: () => void; language: () => void; install: () => void; luggage: Moving; known: Campaign | null; level?: LevelRow }): void {

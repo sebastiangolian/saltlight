@@ -540,7 +540,7 @@ export class Hud {
   }
 
   /** Health and intentions of everybody, each in the own cell. */
-  label(views: Iterable<UnitView>, props: readonly Prop[], stage: Stage, forecast: Map<number, Forecast>, marked: number | null, { chosen, half, strange, spent, within, focus, marks, turn, doomed, wet, falls, fades, struck, roams, meant, reached }: { chosen: number | null; half: ReadonlySet<number>; strange: ReadonlySet<number>; spent: ReadonlySet<number>; within: ReadonlySet<number>; focus: boolean; marks: readonly Mark[]; turn: number; doomed: ReadonlySet<number>; wet: ReadonlySet<number>; falls: ReadonlySet<number>; fades: ReadonlySet<number>; struck: ReadonlySet<number>; roams: boolean; meant: number | null; reached: ReadonlySet<number> }): void {
+  label(views: Iterable<UnitView>, props: readonly Prop[], stage: Stage, forecast: Map<number, Forecast>, marked: number | null, { chosen, half, strange, spent, within, focus, blow, marks, turn, doomed, wet, falls, fades, struck, roams, meant, reached }: { chosen: number | null; half: ReadonlySet<number>; strange: ReadonlySet<number>; spent: ReadonlySet<number>; within: ReadonlySet<number>; focus: boolean; /** Which blow of whoever is looked at is shown alone. */ blow: number | null; marks: readonly Mark[]; turn: number; doomed: ReadonlySet<number>; wet: ReadonlySet<number>; falls: ReadonlySet<number>; fades: ReadonlySet<number>; struck: ReadonlySet<number>; roams: boolean; meant: number | null; reached: ReadonlySet<number> }): void {
     this.labels.classList.toggle('focus', focus);
     this.root.classList.toggle('sideways', stage.sideways);
     const seen = new Set<number>();
@@ -600,7 +600,7 @@ export class Hud {
       else if (coming?.soon) news = `${coming.loss > 0 ? `${mark('loss', `−${coming.loss}`)}<i>›</i>` : ''}${mark('own', ICONS.skull)}`;
       // What a creature loses through its own side does not change what it does this turn. Of a big one nothing else is said on the board.
       else if (coming && (kind !== 'own' || near || big)) news = `${coming.loss > 0 ? mark(kind, `−${coming.loss}`) : ''}${coming.heal > 0 ? mark('heal', `+${coming.heal}`) : ''}${coming.then ? `<i>›</i>${mark('threat', `−${coming.then}`)}` : ''}`;
-      const plans = !crew && hits.length > 0 && (strikes || !quiet) && (!news || coming?.threat) ? hits.map((damage) => mark(spent.has(unit.id) ? 'plan spent' : 'plan', safe(damage))).join('') : '';
+      const plans = !crew && hits.length > 0 && (strikes || !quiet) && (!news || coming?.threat) ? hits.map((damage, i) => mark(`plan${spent.has(unit.id) ? ' spent' : ''}${focus && marked === unit.id && blow !== null && i !== blow ? ' other' : ''}`, safe(damage))).join('') : '';
       // While somebody may walk, a large pin would lie on where to go: a small skull at their own number says the same.
       if (roams && crew && falls.has(unit.id)) news = `${news}${mark('fall', ICONS.skull)}`;
       const dark = !coming?.dies && half.has(unit.id) ? mark('dark', '½') : '';

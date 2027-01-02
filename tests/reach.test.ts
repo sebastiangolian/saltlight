@@ -4,7 +4,7 @@ import { attackOf, unitById } from '../src/game/board';
 import { run } from '../src/game/battle';
 import type { Kind } from '../src/game/kinds';
 import type { Battle, Unit } from '../src/game/state';
-import { bestPlace, bestStrike, noRoom, sparedText, throughBrine, why, whyNot, wouldKill } from '../src/reach';
+import { besideText, bestPlace, bestStrike, caughtBeside, noRoom, sparedText, throughBrine, why, whyNot, wouldKill } from '../src/reach';
 import { find, scene } from './helpers';
 import { table } from './table';
 import { dareById, taken } from '../src/game/dares';
@@ -122,6 +122,134 @@ describe('a blow that runs through brine', () => {
     shared.glows.push({ x: 4, y: 0, turns: 9 });
     expect(bestStrike(shared, find(shared, 'rook'), find(shared, 'shuck'))?.attack).toBe('rivet');
     expect(aim(shared)).toEqual({ x: 1, y: 0 });
+  });
+});
+
+describe('a blow that reaches further than the cell it is aimed at', () => {
+  /** Hessel with the oil, which flies three cells, or Rook with the gun. */
+  const field = (map: string[], ...attacks: AttackId[]): Battle => {
+    const b = scene(map);
+    b.units = b.units.filter(({ x, y, side }) => side === 'foe' || 'HMR'.includes(map[y]![x]!));
+    if (attacks.length > 0) Object.assign(find(b, 'hessel'), { attacks, charges: { oil: 2 } });
+    return b;
+  };
+  const OPEN = ['.......', 'H...s..', '.......'];
+  const strikeOn = (b: Battle, who: Kind) => bestStrike(b, find(b, who), find(b, 'shuck'));
+
+  it('is aimed beside a creature that is out of range, says so, and hits it', () => {
+    const b = field(OPEN, 'oil');
+    const [hessel, shuck] = [find(b, 'hessel'), find(b, 'shuck')];
+    const blow = strikeOn(b, 'hessel')!;
+    expect(blow).toMatchObject({ attack: 'oil', at: { x: 3, y: 1 } });
+    expect(unitById(run(b, blow).battle, shuck.id)!.hp).toBeLessThan(shuck.hp);
+    expect(besideText(b, blow, shuck)).toBe('The fire spreads around it.');
+    expect([...caughtBeside(b, hessel, 'oil')]).toEqual([shuck.id]);
+    expect(whyNot(b, hessel, shuck)).toBe('');
+    // One that is in range is the aim itself, and nothing has to be said.
+    const near = field(['.......', 'H..s...', '.......'], 'oil');
+    const plain = strikeOn(near, 'hessel')!;
+    expect(plain.at).toEqual({ x: 3, y: 1 });
+    expect(besideText(near, plain, find(near, 'shuck'))).toBe('');
+    expect(caughtBeside(near, find(near, 'hessel'), 'oil').size).toBe(0);
+    // Where it takes a walk first, it is out of range as before.
+    const far = field(['.......', 'H....s.', '.......'], 'oil');
+    expect(strikeOn(far, 'hessel')).toBeNull();
+    expect(whyNot(far, find(far, 'hessel'), find(far, 'shuck'))).toBe('Out of reach. Lamp oil flies 3 cells.');
+  });
+
+  it('takes the cell that costs our own side least, and where every cell costs something only what somebody has chosen', () => {
+    // Three cells are near enough. From two of them the fire would take Mara as well.
+    const b = field(['....M..', '.H.....', '....s..', '.......'], 'oil');
+    const blow = strikeOn(b, 'hessel')!;
+    expect(blow.at).toEqual({ x: 3, y: 2 });
+    // Between the two of them nothing is left.
+    Object.assign(find(b, 'mara'), { x: 4, y: 1 });
+    expect(strikeOn(b, 'hessel')).toBeNull();
+    expect(bestPlace(b, find(b, 'hessel'), 'oil', find(b, 'shuck'))).not.toBeNull();
+  });
+
+  it('is a barrel beside the creature as well, where nobody of ours pays for it', () => {
+    const b = field(['.......', 'R...o..', '....s..', '.......']);
+    const blow = strikeOn(b, 'rook')!;
+    expect(blow).toMatchObject({ attack: 'rivet', at: { x: 4, y: 1 } });
+    expect(besideText(b, blow, find(b, 'shuck'))).toBe('The blast spreads around it.');
+    const shared = field(['.......', 'R...oM.', '....s..', '.......']);
+    expect(bestPlace(shared, find(shared, 'rook'), 'rivet', find(shared, 'shuck'))).toBeNull();
+  });
+
+  it.each([true, false])('is shown after a tap on the creature, and a second tap does it (oil in hand: %s)', (inHand) => {
+    const b = field(OPEN, 'oil');
+    const play = table(b, 'hessel');
+    play.options.met.push('shuck');
+    if (inHand) play.choose('oil');
+    play.point({ x: 4, y: 1 }, null);
+    expect(play.pending).toMatchObject({ do: 'attack', attack: 'oil', at: { x: 3, y: 1 } });
+    expect(play.shown.hint!.text).toContain('The fire spreads around it.');
+    expect([...play.marks.chosen!]).toContain(1 * b.w + 4);
+    play.posed.at = -Infinity;
+    play.point({ x: 4, y: 1 }, null);
+    expect(play.log).toContain('attack');
+  });
+});
+
+describe('the blows of a creature that strikes more than once', () => {
+  /** A great creature that throws a wave to one side and strikes along a line on the other. */
+  const twice = (): Battle => {
+    const b = scene(['.......', '.......', '.......', '.......', '.......', 'M......']);
+    b.units = b.units.filter(({ kind }) => kind === 'mara');
+    const shuck = scene(['s']).units.find(({ side }) => side === 'foe')!;
+    b.units.push({ ...shuck, id: 90, kind: 'undertow', size: 2, x: 2, y: 0, hp: 34, maxHp: 34, move: 0, attacks: ['wave', 'surge'], intents: [{ attack: 'wave', aim: { dx: 3, dy: 3 } }, { attack: 'surge', aim: { dir: 2 } }] });
+    return b;
+  };
+  const known = (b: Battle) => {
+    const play = table(b, 'mara');
+    play.options.met.push('undertow');
+    return play;
+  };
+
+  it('are shown one after the other with every tap, and then together', () => {
+    const b = twice();
+    const play = known(b);
+    const [wave, surge] = [3 * b.w + 5, 4 * b.w + 2];
+    /** Whether the two are red, and whether they stand back. */
+    const red = (): boolean[] => [wave, surge].flatMap((cell) => [new Set(play.marks.danger).has(cell), new Set(play.marks.dim).has(cell)]);
+    const tap = (): string => { play.point({ x: 2, y: 0 }, null); return play.shown.hint!.text; };
+    expect(tap()).toMatch(/^Blow 1 of 2: Breaker, 2 damage\. Out of reach\./);
+    expect(red()).toEqual([true, false, true, true]);
+    expect(tap()).toMatch(/^Blow 2 of 2: Surge, 2 damage\./);
+    expect(red()).toEqual([true, true, true, false]);
+    expect(tap()).toMatch(/^This turn: Breaker 2, then Surge 2\./);
+    expect(red()).toEqual([true, false, true, false]);
+    expect(tap()).toMatch(/^Blow 1 of 2/);
+    expect(play.log.filter((what) => what.startsWith('refused'))).toEqual([]);
+  });
+
+  it('are there for whoever could strike it too, behind the button for more, and then a tap is a blow again', () => {
+    const b = twice();
+    Object.assign(find(b, 'mara'), { x: 2, y: 2 });
+    const play = known(b);
+    const tap = (): void => play.point({ x: 2, y: 1 }, null);
+    tap();
+    expect(play.pending).toMatchObject({ do: 'attack' });
+    play.tell();
+    expect(play.shown.hint!.text).toContain('Blow 1 of 2: Breaker, 2 damage.');
+    tap();
+    expect(play.shown.hint!.text).toContain('Blow 2 of 2: Surge, 2 damage.');
+    tap();
+    expect(play.shown.hint!.text).toContain('This turn: Breaker 2, then Surge 2.');
+    expect(play.pending).toBeNull();
+    tap();
+    expect(play.pending).toMatchObject({ do: 'attack' });
+  });
+
+  it('are nothing to go through where there is only one: a second tap says once more why nobody gets there', () => {
+    const b = twice();
+    find(b, 'undertow').intents.pop();
+    const play = known(b);
+    for (let n = 0; n < 2; n++) play.point({ x: 2, y: 0 }, null);
+    expect(play.shown.hint!.text).toMatch(/^Out of reach\./);
+    expect(play.marks.dim).toBeUndefined();
+    expect(play.log).toContain('refused: reach');
   });
 });
 

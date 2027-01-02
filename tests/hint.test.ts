@@ -542,8 +542,31 @@ describe('what whoever follows it can rely on', () => {
     expect(says()).toBe('Any cell is enough where nothing threatens.');
   });
   it('says that something or somebody comes between only where that is what helps', () => {
-    expect(second('between')).toBe('There is still time for a blow from the new place.');
+    expect(second('between')).toBe('There is still time for a blow from the new place. A walk can be undone, so try a few cells.');
     expect(second('stand')).toBe('First a few steps, then a blow from close up.');
+  });
+  it('lets somebody walk away from a blow rather than somebody else take it for them (play 49)', () => {
+    const { b, lead, hint, fault } = onBoard('aside');
+    const mara = find(b, 'mara').id;
+    expect(lead.does).toMatchObject([{ do: 'move', id: mara }]);
+    expect(hint.text).toBe('Mara will fall if nothing is done, but can still get out of it.');
+    expect(howOf(b, lead.does, hint)?.text).toBe('Any cell is enough where nothing threatens.');
+    expect(fault).toBeNull();
+    // Whoever has walked already needs somebody else.
+    const late = { ...b, units: b.units.map((one) => (one.id === mara ? { ...one, moved: true } : one)) };
+    const other = atOnce(leading(late))!;
+    expect(other.id).not.toBe(mara);
+  });
+  it('says of fire, of a crowd and of a better place what one can do with it', () => {
+    const b = only(scene(['.......', 'H...ss.', '.......'], { goal: { kind: 'survive', turns: 9 } }), 'hessel', 'shuck');
+    const id = find(b, 'hessel').id;
+    const oil = { do: 'attack', id, attack: 'oil', at: { x: 3, y: 1 } } as const;
+    const says = (does: readonly Command[], kind: Hint['kind'], on = b): string | undefined => howOf(on, does, { ...hintOf(on, does), kind })?.text;
+    expect(says([oil], 'fire')).toBe('The fire takes the cells beside it too.');
+    expect(says([{ do: 'move', id, to: { x: 1, y: 1 } }, { ...oil, at: { x: 4, y: 1 } }], 'fire')).toBe('First a few steps. The fire takes the cells beside it too.');
+    expect(says([oil], 'several')).toBe('Look for a blow that takes several at once.');
+    const walk = [{ do: 'move', id, to: { x: 1, y: 1 } }] as const;
+    for (const kind of ['self', 'place'] as const) expect(howOf(b, walk, { kind, text: '', who: id, lit: [], helps: id })?.text, kind).toBe('A walk can be undone, so try a few cells.');
   });
   it('speaks of a way that has to be cleared only where it is shut', () => {
     expect(second('way')).toBeNull();
