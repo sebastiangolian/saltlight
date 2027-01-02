@@ -329,7 +329,10 @@ export const MISSIONS: readonly Mission[] = ([
   {
     id: 'lamp', name: 'The Great Lamp', theme: 'tower', scene: 'top', weather: 'storm', goalText: 'Drive The Undertow off', crew: ['mara', 'rook', 'juno', 'hessel'], spot: [76, 8], films: { after: 'dawn' },
     goal: { kind: 'hunt', foe: 'undertow' }, waves: { 3: ['wheeze'], 5: ['shuck'], 7: ['wickeater'], 9: ['drudge'], 11: ['gaff'] },
-    steady: { waves: { 2: ['wickeater'], 3: ['gaff'], 5: [], 7: [], 8: ['shuck'], 9: [], 11: [], 12: ['wheeze'], 16: ['drudge'] }, fierce: true },
+    // Everybody comes while the crew is still on its feet.
+    steady: { waves: { 2: ['wickeater'], 3: ['gaff'], 5: ['shuck', 'wheeze'], 7: ['drudge'], 9: [], 11: [] }, fierce: true },
+    // It calls a Shuck only when nobody else stands there. With more of them, one or two who were left never got to strike it.
+    calling: 2,
     map: [
       '~~~~~~~',
       '~~U..~~',

@@ -116,6 +116,22 @@ describe('the middle setting is harder from the ninth mission on', () => {
     expect(Object.values(b.waves).flat().filter((kind) => kind === 'wickeater')).toHaveLength(1);
   });
 
+  it('whoever is left at The Great Lamp can get at The Undertow: it calls nobody while somebody else stands there', () => {
+    // It called Shucks until five creatures stood there, and a Wheeze and a Drudge came in turns 12 and 16: of hurried players one in sixteen was still there after 21 turns, one or two people against all of them.
+    for (const level of LEVELS) {
+      const b = begin(missionById('lamp')!, level);
+      const quiet: Battle = { ...b, waves: {}, units: b.units.map((unit) => ({ ...unit, hp: 99, maxHp: 99 })) };
+      const shuck = { ...quiet.units.at(-1)!, ...FOES.shuck, attacks: [], id: 900, kind: 'shuck' as const, size: 1 as const, x: 6, y: 9, move: 0, intents: [] };
+      const called = (units: Battle['units']): number => {
+        let now: Battle = { ...quiet, units };
+        for (let i = 0; i < 2 && now.marks.length === 0; i++) now = run(now, { do: 'end' }).battle;
+        return now.marks.length;
+      };
+      expect([called(quiet.units), called([...quiet.units, shuck])], level).toEqual([1, 0]);
+    }
+    expect(Math.max(...Object.keys(begin(missionById('lamp')!, 'steady').waves).map(Number))).toBeLessThanOrEqual(7);
+  });
+
   it('nobody has it easier on Grim: more come there', () => {
     // Every wave brings one more Shuck on Grim, beside those that are on the list.
     // A ring in the last row that is still dry goes under before anybody comes out of it.
