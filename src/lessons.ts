@@ -60,6 +60,13 @@ const tipped = (events: readonly Event[]): number[] => {
   return tilt < 0 ? [] : events.slice(tilt, rises < tilt ? undefined : rises).flatMap((event) => (event.t === 'splash' ? [event.id] : []));
 };
 
+/** A voice of the Choir that would get better in the dark, and cannot where it stands. */
+const hushed = (b: Battle): Unit | undefined => {
+  const hurt = b.units.filter(({ kind, hp, maxHp }) => kind === 'choir' && hp < maxHp);
+  const light = hurt.length > 0 ? lightOf(b) : [];
+  return hurt.find((unit) => isLit(b, unit, light));
+};
+
 export const LESSONS: readonly Lesson[] = [
   { id: 'walk', text: 'Everybody can walk once and strike once in a turn. Tap a blue cell to walk. Then tap a creature to see what a blow would do, and again to do it.', when: () => true },
   { id: 'grim', text: 'On a grim night whoever has acted can only walk 1 more cell. Think first, then strike.', when: (b) => b.grim && b.units.some((unit) => unit.side === 'crew' && !unit.moved) },
@@ -69,6 +76,8 @@ export const LESSONS: readonly Lesson[] = [
   { id: 'idea', text: 'Not sure what to do? Tap the light bulb, and it says what matters most now.', when: (_, { helps }) => helps === true },
   { id: 'crate', text: 'Walk onto the blue chest to open it. It holds salvage for the camp, and leaving none closed earns a star.', when: (b, { unpaid }) => !unpaid && b.goal.kind !== 'gather' && b.props.some(({ kind }) => kind === 'crate') && b.units.some((unit) => unit.side === 'crew' && !unit.moved) },
   { id: 'dark', text: 'Creatures marked ½ stand in the dark and take half damage. Lamps, flares, fire and your own lanterns light the cells around them.', when: (b) => { const light = lightOf(b); return b.units.some((unit) => unit.side === 'foe' && !isLit(b, unit, light)); } },
+  // The tip of The Choir says what the dark does. This is the first time that one sees what the light is good for.
+  { id: 'mends', text: 'The voice with the arrow stands in the light and does not heal. In the dark it gets {n} health back every turn.', parts: () => ({ n: String(FOES.choir.heals) }), who: (b) => hushed(b), when: (b) => hushed(b) !== undefined },
   { id: 'ring', text: 'Something comes up at a purple ring when the turn ends. Stand on it to keep it down, at the cost of 1 health.', when: (b) => b.marks.some((mark) => terrain(b, mark) !== 'water') },
   { id: 'sea', text: 'The creature the arrow points at stands next to the water. Push or drag it in, and it drowns.', who: (b) => shoveInto(b, 'water')?.foe, by: (b) => shoveInto(b, 'water')?.by ?? [], followed: (b, events) => b.units.some(({ side, id }) => side === 'foe' && lands(b, events, id, 'water')), when: (b) => shoveInto(b, 'water') !== null },
   // Where somebody has brought it, they have said so.

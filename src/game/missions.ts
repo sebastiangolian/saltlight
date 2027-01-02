@@ -254,7 +254,8 @@ export const MISSIONS: readonly Mission[] = ([
   {
     id: 'choir', name: 'The Choir', theme: 'chapel', goalText: 'Silence the three voices', crew: ['mara', 'rook', 'juno', 'hessel'], spot: [18, 34], films: { after: 'voices' },
     goal: { kind: 'hunt', foe: 'choir' }, waves: { 1: ['shuck'], 2: ['shuck', 'wickeater'], 3: ['angler'], 4: ['wickeater', 'burr'], 5: ['drudge'], 6: ['shuck', 'gaff'] },
-    steady: { cells: [[0, 5, 's'], [6, 5, 's'], [3, 0, 'C', 2], [1, 3, 'C', 2], [5, 3, 'C', 2]], waves: { 1: ['shuck', 'gaff'], 2: ['wickeater', 'gaff'], 3: ['burr', 'angler'], 4: ['shuck', 'wickeater'], 6: ['shuck'] }, crust: { 1: 2, 2: 2, 3: 1 } },
+    // The voice at the far end stands a row nearer, in the light of both lamps, and Wick-eaters come only once: whoever was in a hurry needed six turns for that one alone.
+    steady: { cells: [[0, 5, 's'], [6, 5, 's'], [2, 5, 'a', 2], [3, 0, '.'], [3, 1, 'C', 2], [1, 3, 'C', 2], [5, 3, 'C', 2]], waves: { 1: ['shuck', 'gaff'], 2: ['wickeater', 'gaff'], 3: ['burr', 'angler'], 4: ['shuck', 'gaff'], 6: ['shuck'] }, crust: { 1: 2, 2: 2, 3: 1 } },
     map: [
       '#..C..#',
       '.*...*.',
