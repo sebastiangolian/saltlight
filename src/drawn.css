@@ -27,6 +27,7 @@
 .hint :is(.yes, .unveil) { flex: none; width: 88px; padding: 0 5px; gap: 4px; line-height: 1.1; text-align: center; }
 .hint:has(.yes) { column-gap: 8px; }
 .hint .yes:not(.harm, .costs) { flex-wrap: wrap; align-content: center; gap: 0 4px; }
+.hint .yes.early { opacity: 0.45; }
 .hint .yes svg { flex: none; width: 20px; height: 20px; }
 /* A yes that costs is still a yes: the word stands above what it costs. */
 .hint .yes:is(.harm, .costs) { flex-direction: column; gap: 0; padding: 0 2px; }

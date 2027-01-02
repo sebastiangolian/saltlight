@@ -299,8 +299,11 @@ function* setUp(all: readonly Choice[]): Generator<undefined, Choice | null> {
   return null;
 }
 
-/** One good order of somebody who can still do something, or nothing if whatever is left would not help. */
-export function* goodMove(before: Battle, heeds?: Heeds): Generator<undefined, Idea | null> {
+/**
+ * One good order of somebody who can still do something, or nothing if whatever is left would not help. `notes` is told of everything that
+ * was thought about, with how the turn would end then: first of all of doing nothing.
+ */
+export function* goodMove(before: Battle, heeds?: Heeds, notes?: (choice: Choice, night: Battle) => void): Generator<undefined, Idea | null> {
   const { dare, ...rest } = before;
   // Whoever has lost the dare still wants to win the mission.
   const b: Battle = dare && (dare.state === 'failed' || isHopeless(before)) ? rest : before;
@@ -317,12 +320,14 @@ export function* goodMove(before: Battle, heeds?: Heeds): Generator<undefined, I
   // Working out how a turn ends takes most of the time, so nobody does it twice.
   let end: Battle | undefined;
   const mind: Mind = {
-    care: 1, random: new Random(b.turn), leaves: true, sure: true, loyal: true, plain: true, fear: FEAR, keeps: b.units.filter(({ side }) => side === 'crew').map(({ id }) => id), notes: (choice) => { if (blow) noted.push(choice); book.write(choice, end); },
+    care: 1, random: new Random(b.turn), leaves: true, sure: true, loyal: true, plain: true, fear: FEAR, keeps: b.units.filter(({ side }) => side === 'crew').map(({ id }) => id), notes: (choice) => { if (blow) noted.push(choice); book.write(choice, end); notes?.(choice, choice.after.result === 'playing' ? end! : choice.after); },
     heeds: (then, night) => {
       end = night;
       return (heeds?.(then, b) ?? 0) + makes(then, night) + dares(then, night) - FRIENDLY * harm(then) - (then.dare?.state === 'failed' ? 100 : 0);
     },
   };
+  // With dice of its own, so that whoever listens changes nothing.
+  if (notes) notes({ id: -1, does: [], after: b, score: value(b, { ...mind, random: new Random(b.turn) }, mind.care) }, end!);
   const best = yield* think(b, b.units.filter(({ side, moved, acted }) => side === 'crew' && !(moved && acted)).map(({ id }) => id), mind);
   const last = best?.after.result === 'won' ? book.won() ?? best : null;
   if (last) return { id: last.id, does: last.does };

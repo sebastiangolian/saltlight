@@ -16,14 +16,15 @@ import { pointedAt, type Advice } from './game/advice';
 import { helpsOn, helpsThere, type Help } from './game/helps';
 import { CREW, FOES, WARDS, type CrewKind, type FoeKind, type WardKind } from './game/kinds';
 import { missionById, type Feeling } from './game/missions';
-import { goodMove, type Idea, type Heeds } from './game/thinker';
-import { hintOf, type Spot } from './hint';
+import type { Idea, Heeds } from './game/thinker';
+import { hintOf, type Haven, type Spot } from './hint';
 import { fate, saying, striking } from './idea';
+import { leading } from './lead';
 import { momentOf } from './game/moment';
 import type { Battle, Command, Event, Prop, Unit } from './game/state';
 import { fallsIn } from './game/falls';
 import type { Marks, Pushed } from './render/board';
-import { bestPlace, bestStrike, emptyText, harmText, insteadText, missed, noRoom, noWay, sparedText, spoiling, throughBrine, why, whyNot, wouldKill, wouldKillText } from './reach';
+import { bestPlace, bestStrike, emptyText, harmText, insteadText, isBarred, missed, noRoom, noWay, sparedText, spoiling, throughBrine, why, whyNot, wouldKill, wouldKillText } from './reach';
 import { Reel } from './reel';
 import { portrait } from './render/portraits';
 import type { Stage } from './render/stage';
@@ -68,8 +69,8 @@ export interface PlayOptions {
   opening?: { who: CrewKind; text: string } | null;
   /** What somebody says to whoever tries once more. It stays until it has been read. */
   advice?: Advice | null;
-  /** Where there is a light bulb: what else counts there besides the rules, whether the button is explained at once, and whether the whole order can be had. */
-  shows?: { heeds?: Heeds | undefined; soon: boolean; moves?: boolean } | undefined;
+  /** Where there is a light bulb: what else counts there besides the rules, whether the button is explained at once, whether the whole order can be had, and where everybody has to get to. */
+  shows?: { heeds?: Heeds | undefined; soon: boolean; moves?: boolean; haven?: Haven | undefined } | undefined;
   /** Lessons that have been shown. New ones are added. */
   learned: string[];
   /** Creatures the player knows. New ones are introduced and added. */
@@ -210,6 +211,9 @@ export class Play {
   private taught = 0;
   /** A tap made while somebody was still walking. The last one counts, and is carried out when they stand. */
   private later: (() => void) | null = null;
+
+  /** The first of two steps that were shown is being done. */
+  private follows = false;
   private selected: number | null = null;
   private attack: AttackId | null = null;
   /** The player has picked somebody in this turn. */
@@ -250,7 +254,7 @@ export class Play {
   /** A cell that one of them hides so well that no finger gets to it, although somebody could walk there: there is a button for it. */
   private behind: Cell | null = null;
   /** A lamp or a pump was tapped from too far: where it works from, and the cell to offer. It holds as long as its card is read. */
-  private beside: { card: object; cells: Cell[]; to: Cell | null } | null = null;
+  private beside: { card: object; cells: Cell[]; barred: Cell[]; to: Cell | null } | null = null;
   /** An attack that nobody chose: a tap on the creature meant it. */
   private quick: Command | null = null;
   /** Where the tap landed that chose it. */
@@ -296,7 +300,7 @@ export class Play {
   /** The creature the explanation is about. */
   private meant: number | null = null;
   /** Something on the board that was tapped to read about it. */
-  private read: { title: string; text: string; /** What lights up on the board. */ lit?: readonly Spot[]; moves?: boolean } | 'tilt' | 'dare' | null = null;
+  private read: { title: string; text: string; /** What lights up on the board. */ lit?: readonly Spot[]; picture?: string; moves?: boolean } | 'tilt' | 'dare' | null = null;
   /** The dare as it is shown at the top. */
   private dare: Dared | undefined;
   /** The clock was tapped and waits for a yes. */
@@ -308,7 +312,7 @@ export class Play {
   /** The turn in which it was last said that somebody has done nothing. */
   private warned = -Infinity;
   /** Somebody is thinking about what could be done. */
-  private thought: { steps: ReturnType<typeof goodMove>; since: number; told: boolean } | null = null;
+  private thought: { steps: ReturnType<typeof leading>; since: number; told: boolean } | null = null;
   /** The orders that are being shown. The first of them waits for a yes. */
   private does: readonly Command[] = [];
   /** The first of two shown steps has been done, and this is the other one. Explanations wait until it is answered. */
@@ -632,7 +636,10 @@ export class Play {
       if (looked && !this.pending) marks.reach = reachable(battle, looked).filter(({ path: way }) => way.length > 0).flatMap((cell) => cellsOf({ ...cell, size: looked.size })).map((cell) => at(battle, cell));
       if (unit && !this.pending) marks.chosen = [at(battle, unit)];
       if (typeof this.read === 'object' && this.read?.lit) marks.glow = this.read.lit;
-      if (this.besideNow) marks.stand = this.besideNow.cells.map((cell) => at(battle, cell));
+      if (this.besideNow) {
+        marks.stand = this.besideNow.cells.map((cell) => at(battle, cell));
+        marks.barred = this.besideNow.barred.map((cell) => at(battle, cell));
+      }
       if (this.telling) marks.here = (this.counsel ? pointedAt(this.counsel, battle) : this.news.flatMap(({ cells }) => cells)).map((cell) => at(battle, cell));
     }
     if (this.cursor && !this.busy) marks.cursor = [at(battle, this.cursor)];
@@ -917,7 +924,11 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       hint = { title: t('Back to the start of turn {turn}?', { turn: to }), text: many(this.rewinds, 'This can be done once.', '{n} left.') };
       confirm = t('Go back');
     } else if (this.over) hint = { title: '', text: '' };
-    else if (this.busy) hint = { title: '', text: this.theirs ? t('Tap the board to go faster.') : '' };
+    else if (this.busy) {
+      hint = { title: '', text: this.theirs ? t('Tap the board to go faster.') : this.follows ? t('The second step comes next.') : '' };
+      // The yes keeps its place, or whoever is quick with the second one would tap on what lies under it.
+      if (this.follows) confirm = t('Go|do');
+    }
     else if (this.pending) {
       hint = this.showing ? this.offered(this.pending) : this.describe(this.pending);
       const known = this.pending.do === 'attack' ? unitById(battle, this.recalls ?? -1) : undefined;
@@ -1248,7 +1259,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       this.advise(kept);
       return;
     }
-    this.thought = { steps: goodMove(this.battle, this.options.shows?.heeds), since: performance.now(), told: false };
+    this.thought = { steps: leading(this.battle, this.options.shows?.heeds), since: performance.now(), told: false };
     this.ponder();
   }
 
@@ -1299,8 +1310,8 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
   /** What matters, in one sentence, and the two whom it is about in lamp light. */
   private advise({ does }: Idea): void {
     this.settle();
-    const { text, lit } = hintOf(this.battle, does);
-    this.read = { title: '', text, lit, moves: this.options.shows?.moves === true && does[0]?.do !== 'end' && this.unveiled !== 'gone' };
+    const { text, lit, foe } = hintOf(this.battle, does, this.options.shows?.haven);
+    this.read = { title: '', text, lit, ...(foe ? { picture: portrait(foe) } : {}), moves: this.options.shows?.moves === true && this.unveiled !== 'gone' };
     this.refresh();
   }
 
@@ -1583,6 +1594,9 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     // What is marked and can be gone to now is meant, whoever's body stands in front of it from the cell below. But a finger on the
     // drawing of a creature that can be struck from here means the creature.
     const prey = exact?.side === 'foe' && this.reached.has(exact.id);
+    // Whoever points at soles that cannot be reached wants to know why, and not to strike whoever is in the way.
+    const barred = picked !== null && this.besideNow?.barred.some((one) => same(one, picked)) === true;
+    if (barred) return this.point(picked, null);
     const goal = picked !== null && !prey && !this.attack && this.pending?.do !== 'attack' && this.marked(picked);
     const body = goal ? null : this.pointed(picked, near, blue, drawn ?? (thing || (blue && !hidden) ? null : this.view.outlined(x, y)), drawn !== null);
     // Behind a creature there may be a cell that nobody can point at.
@@ -1703,8 +1717,8 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     return this.beside && this.beside.card === this.read && !this.busy && !this.over ? this.beside : null;
   }
 
-  /** The cells beside an unlit lamp or an unworked pump, and of those that can be walked to now the safest, then the nearest. */
-  private standBy(thing: Prop, unit: Unit): { cells: Cell[]; to: Cell | null } | null {
+  /** The cells beside an unlit lamp or an unworked pump, those that creatures shut the way to on their own, and of those that can be walked to now the safest, then the nearest. */
+  private standBy(thing: Prop, unit: Unit): { cells: Cell[]; barred: Cell[]; to: Cell | null } | null {
     const { battle } = this;
     if (!(thing.kind === 'lamp' ? !thing.lit : thing.kind === 'pump' && thing.worked === undefined && floodRow(battle) !== null)) return null;
     const cells = DIRS.map((dir) => step(thing, dir)).filter((cell) => inside(battle, cell) && walkable(battle, unit, cell));
@@ -1721,7 +1735,8 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       return [{ to: { x, y }, hp: unitById(end, unit.id)?.hp ?? 0, far: path.length }];
     });
     const [best] = ways.sort((one, two) => two.hp - one.hp || one.far - two.far);
-    return { cells, to: best?.to ?? null };
+    const barred = cells.filter((cell) => isBarred(battle, unit, cell));
+    return { cells: cells.filter((cell) => !barred.includes(cell)), barred, to: best?.to ?? null };
   }
 
   private inArea(blow: Extract<Command, { do: 'attack' }>, cell: Cell | null, under: Unit | null): boolean {
@@ -2063,6 +2078,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       this.options.onDecided(battle);
     }
     this.busy = true;
+    this.follows = steps.length > 0 && battle.result === 'playing';
     this.theirs = command.do === 'end';
     this.blows = command.do === 'end' || command.do === 'attack';
     this.settle();
@@ -2184,8 +2200,10 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     }
     if (command.do === 'end' || command.do === 'gift') this.owed = true;
     this.bring();
+    const [next] = steps;
     const { later } = this;
     this.later = null;
+    this.follows = false;
     if (later) {
       // Before anything is explained, or this tap would take away a text that nobody has seen.
       this.refresh();
@@ -2196,9 +2214,9 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
         return;
       }
     }
-    const [next] = steps;
-    // What was shown goes on. Whatever there is to explain waits until it is done, or until somebody says no.
-    if (next && !later && 'id' in next && allowed(battle, next)) this.show({ id: next.id, does: steps }, true);
+    // What was shown goes on. Whatever there is to explain waits until it is done, or until somebody says no. A tap in the meantime only ends it if it has led to something else.
+    const goesOn = !later || (next && 'id' in next && this.selected === next.id && !this.pending && !this.attack && this.looked === null && !this.asking && !this.thought);
+    if (next && goesOn && 'id' in next && allowed(battle, next)) this.show({ id: next.id, does: steps }, true);
     else {
       // Under the warning it would count as read without having been seen.
       if (!this.turned?.struck) this.explain(false);

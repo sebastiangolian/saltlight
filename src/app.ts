@@ -36,10 +36,13 @@ import { allSaved, load, loadBattle, loadDefeat, loadFeats, loadDaily, loadRiddl
 import { meetingOf } from './ui/meetings';
 import { bringsDawn, endsChapter, pictured, Screens, whereOf, type Chance, type Moving } from './ui/screens';
 import { arrival, pack, settle, unpack, type Luggage } from './travel';
+import type { Haven } from './hint';
 import { byHand, install } from './install';
 import { own, settleIn } from './size';
 import { outdated } from './update';
 
+/** Where everybody has to get to, where the goal of the mission has a word of its own for it. */
+const HAVENS: Readonly<Record<string, Haven>> = { road: 'gate', ebb: 'wreck', patience: 'tug' };
 const REWINDS = { calm: 3, steady: 1, grim: 0 } as const;
 
 type Kept = Pick<Interrupted, 'rewinds' | 'turns' | 'undos' | 'beat'>;
@@ -596,7 +599,7 @@ export class App {
     this.fight(battle, { ...mission, tips: tipsAfter(tipsWith(mission.tips, battle.dare), battle, kept?.turns) }, {
       kind: 'mission', mission: mission.id, kept, first, again, opening, advice,
       // Watches are compared with those of others, and riddles have a help of their own. With a dare the advice does not count: it may want the opposite.
-      shows: { heeds: battle.dare ? undefined : meaning(mission.id), soon: STORY.indexOf(mission) !== 0 && STORY.indexOf(mission) !== 1, moves: this.campaign!.difficulty === 'calm' },
+      shows: { heeds: battle.dare ? undefined : meaning(mission.id), soon: STORY.indexOf(mission) !== 0 && STORY.indexOf(mission) !== 1, moves: this.campaign!.difficulty === 'calm', haven: HAVENS[mission.id] },
       onDecided: (after) => {
         if (after.result !== 'won') return;
         if (mission.goal.kind === 'survive' || (endsChapter(mission) && mission !== MISSIONS.at(-1))) this.stage.dawn = true;

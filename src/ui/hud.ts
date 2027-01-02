@@ -417,14 +417,14 @@ export class Hud {
     const harm = state.spares && state.snuffs ? null : state.harm;
     const own = state.spares ? t('{name}, costs your own side less than it saves', { name: confirm ?? '' }) : t('{name}, hurts your own side', { name: confirm ?? '' });
     const about = harm ? ` aria-label="${own}: ${harm}"` : state.snuffs ? ` aria-label="${t('{name}, puts out a lamp', { name: confirm ?? '' })}"` : state.vain ? ` aria-label="${t('{name}, hits nobody', { name: confirm ?? '' })}"` : '';
-    const yes = confirm ? `<button type="button" class="yes ${state.snuffs || (state.harm && !state.spares) ? 'harm' : harm ? 'costs' : state.vain ? 'vain' : ''}" data-do="confirm"${about}>${harm || state.snuffs ? `<b>${harm ? (state.fatal ? ICONS.skull : ICONS.burst) : ICONS.lamp}${t('Go|do')}</b> <span>${harm || t('A lamp goes out|button')}</span>` : `${ICONS.check}<span>${confirm}</span>`}</button>` : '';
+    const yes = confirm ? `<button type="button" class="yes ${state.snuffs || (state.harm && !state.spares) ? 'harm' : harm ? 'costs' : state.vain ? 'vain' : ''}${state.busy ? ' early' : ''}" data-do="confirm"${state.busy ? ' aria-disabled="true"' : ''}${about}>${harm || state.snuffs ? `<b>${harm ? (state.fatal ? ICONS.skull : ICONS.burst) : ICONS.lamp}${t('Go|do')}</b> <span>${harm || t('A lamp goes out|button')}</span>` : `${ICONS.check}<span>${confirm}</span>`}</button>` : '';
     const bulb = t('Hint: what matters most now');
     const idea = state.idea ? `<button type="button" class="idea ${state.idea}" data-do="ask" aria-label="${bulb}" title="${bulb} (H)" aria-keyshortcuts="h" aria-busy="${state.idea === 'thinks'}">${ICONS.idea}<span>${t('Hint|button')}</span></button>` : '';
     // The light bulb is at the left end, far from where a yes comes up: a second tap in its place agrees to nothing.
     // They stand on the edge of the panel, where they take no room from the words, and far from the yes.
     const tabs = hint && (state.more || state.behind) ? `<div class="tabs">${state.more ? `<button type="button" class="more ${state.more}" data-do="more" aria-keyshortcuts="i"><span><i>i</i>${state.more === 'new' ? t('New: what is it?') : t('More|button')}</span></button>` : ''}${state.behind ? `<button type="button" class="behind" data-do="behind"><span>${ICONS.steps}${state.behind === 'beside' ? t('Stand beside it') : t('Walk behind it')}</span></button>` : ''}</div>` : '';
     this.hint.innerHTML = tabs + idea + (hint
-      ? `${hint.picture ? `<img src="${hint.picture}" alt="">` : ''}<p><b>${hint.title}</b> ${hint.text}</p>${hint.closes ? `<button type="button" class="no" data-do="cancel" aria-label="${t('Close')}">${ICONS.close}</button>` : ''}${hint.moves ? `<button type="button" class="unveil" data-do="unveil">${t('Show the move')}</button>` : ''}${confirm ? no + yes : ''}`
+      ? `${hint.picture ? `<img src="${hint.picture}" alt="">` : ''}<p><b>${hint.title}</b> ${hint.text}</p>${hint.closes ? `<button type="button" class="no" data-do="cancel" aria-label="${t('Close')}">${ICONS.close}</button>` : ''}${hint.moves ? `<button type="button" class="unveil" data-do="unveil">${t('Show the move')}</button>` : ''}${confirm ? (state.busy ? '' : no) + yes : ''}`
       : '');
     this.fitText();
     this.attacks.innerHTML = selected
