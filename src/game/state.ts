@@ -136,9 +136,9 @@ export interface Battle {
   /**
    * What the light bulb has found for this board, so that it says the same again, also after the page has been opened again. `move`: on Calm the
    * whole order has been shown in this turn, for this very board, where it can be seen again, or for another one, and then not any more.
-   * `with`: who has to do something after it. `told`: who has heard in this turn that they get hurt where they stand, with how much they have then.
+   * `with`: who has to do something after it. `rest`: who can save whom after it. `told`: who has heard in this turn that they get hurt where they stand, with how much they have then.
    */
-  shown?: { turn: number; idea?: { id: number; does: readonly Command[]; with?: readonly number[] }; move?: 'here' | 'gone'; told?: readonly { id: number; x: number; y: number; hp: number; left: number }[] };
+  shown?: { turn: number; idea?: { id: number; does: readonly Command[]; with?: readonly number[]; rest?: readonly { who: number; whom: number }[] }; move?: 'here' | 'gone'; told?: readonly { id: number; x: number; y: number; hp: number; left: number }[] };
   /** What people did for each other so far. The rules do not look at it. */
   deeds?: Deeds;
   /** How everybody in `fallen` fell. Battles from older versions do not know it. */

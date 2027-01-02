@@ -7,9 +7,11 @@ import { keepFresh } from './update';
 
 awaitOffer();
 const root = document.querySelector<HTMLElement>('#app')!;
+let app: App | undefined;
 try {
+  app = new App(root);
   // Tests and curious people look at the game through this.
-  Object.assign(window, { app: new App(root) });
+  Object.assign(window, { app });
 } catch (error) {
   // Nearly always a browser without WebGL. An empty page would explain nothing.
   console.warn(error);
@@ -20,4 +22,4 @@ try {
 document.querySelector('#boot')?.remove();
 
 // After the first visit the game works without a network.
-if (import.meta.env.PROD && 'serviceWorker' in navigator) window.addEventListener('load', () => void keepFresh().catch(() => undefined));
+if (import.meta.env.PROD && 'serviceWorker' in navigator) window.addEventListener('load', () => void keepFresh(() => app?.makeWay()).catch(() => undefined));

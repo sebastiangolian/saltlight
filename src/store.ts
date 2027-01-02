@@ -99,7 +99,8 @@ const readShown = (value: unknown): Battle['shown'] | null => {
   if (!isRecord(idea) || !isCount(idea.id, 1_000_000) || !Array.isArray(idea.does) || idea.does.length === 0) return null;
   const does = idea.does.flatMap((one) => readCommand(one) ?? []);
   const others = Array.isArray(idea.with) ? idea.with.filter((id): id is number => isCount(id, 1_000_000)).slice(0, 8) : [];
-  return does.length === idea.does.length ? { ...shown, idea: { id: idea.id, does, ...(others.length > 0 ? { with: others } : {}) } } : null;
+  const rest = Array.isArray(idea.rest) ? idea.rest.flatMap((one) => (isRecord(one) && isCount(one.who, 1_000_000) && isCount(one.whom, 1_000_000) ? [{ who: one.who, whom: one.whom }] : [])).slice(0, 8) : [];
+  return does.length === idea.does.length ? { ...shown, idea: { id: idea.id, does, ...(others.length > 0 ? { with: others } : {}), ...(rest.length > 0 ? { rest } : {}) } } : null;
 };
 
 /** The board has to make sense. What the rules do not need can be missing or damaged: a battle must not stop over it. */

@@ -104,8 +104,11 @@ const newer = (page: Page) => page.evaluate(async () => {
 test('a page that is open since the first visit takes a new version as well', async ({ page }) => {
   await open(page);
   await looked(page);
+  // Untouched, the title takes it by itself (offline.spec.ts).
+  await page.getByRole('heading', { name: 'Saltlight' }).tap();
   await page.evaluate(() => Object.assign(window, { stayed: true }));
   await newer(page);
+  expect(await page.evaluate(() => 'stayed' in window)).toBe(true);
   await page.evaluate(() => window.app.title());
   await page.waitForFunction(() => window.app && !('stayed' in window), null, { timeout: 60_000 });
 });

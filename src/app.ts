@@ -39,7 +39,7 @@ import { arrival, pack, settle, unpack, type Luggage } from './travel';
 import type { Haven } from './hint';
 import { byHand, install } from './install';
 import { own, settleIn } from './size';
-import { outdated } from './update';
+import { mayRenew, outdated, renew } from './update';
 
 /** Where everybody has to get to, where the goal of the mission has a word of its own for it. */
 const HAVENS: Readonly<Record<string, Haven>> = { road: 'gate', ebb: 'wreck', patience: 'tug' };
@@ -105,6 +105,8 @@ export class App {
   private last = performance.now();
   /** When the screen was last touched, or a key pressed. */
   private touched = performance.now();
+  /** Nobody has done anything since the page was opened. */
+  private fresh = true;
   private readonly still = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   constructor(private readonly root: HTMLElement) {
@@ -133,6 +135,7 @@ export class App {
     });
     window.addEventListener('keydown', (event) => {
       this.touched = performance.now();
+      this.fresh = false;
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || this.screens.open) return;
       // A focused button answers to Enter by itself.
       if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLButtonElement && event.target.matches(':focus-visible')) return;
@@ -141,7 +144,11 @@ export class App {
     });
     // Phones go back with a button or a swipe from the edge, which would leave the game in the middle of a battle.
     // An extra step in the history catches it. Browsers only count steps made after a touch.
-    window.addEventListener('click', () => this.guard(), true);
+    window.addEventListener('click', () => {
+      // A screen reader clicks without a touch.
+      this.fresh = false;
+      this.guard();
+    }, true);
     // A long press opens no menu of the browser.
     root.addEventListener('contextmenu', (event) => {
       // Where text goes in, the menu with "Paste" is needed.
@@ -153,6 +160,7 @@ export class App {
     });
     window.addEventListener('pointerdown', () => {
       this.touched = performance.now();
+      this.fresh = false;
       if (this.play) this.awake.touch();
     }, true);
     this.title();
@@ -254,10 +262,15 @@ export class App {
     this.stage.dawn = false;
   }
 
+  /** A new version is there. On the title, before anybody has touched anything, it is taken at once; later the next way to the title does that. */
+  makeWay(): void {
+    if (this.fresh && this.screens.atTitle && mayRenew() && allSaved()) renew();
+  }
+
   /** `came` says what has just arrived from another device. */
   title(came?: string): void {
     // Nothing is going on here: the moment for a new version, if everything is saved.
-    if (!came && outdated() && allSaved()) return location.reload();
+    if (!came && outdated() && allSaved()) return renew();
     this.ashore();
     if (this.campaign && this.campaign.visited !== dayNumber() && !awayLong(this.campaign)) this.keep();
     this.screens.title(this.campaign, { mission: loadBattle('mission') ?? loadDefeat(), watch: this.tonight() ?? loadBattle('watch') ?? loadBattle('sea'), today: this.daily?.day === dayOf(new Date()) ? this.daily.best : null, riddles: this.riddles.length, waits: this.daysOpen && !isSolved(this.today, dayOf(new Date())) }, {
@@ -869,6 +882,7 @@ export class App {
         else giveUp();
       },
       change: (settings) => this.change(settings),
+      asks: this.fighting === 'mission' && this.play?.atStake === true,
     }, this.fighting === 'riddle' ? 'riddle' : watching ? 'watch' : 'mission');
   }
 }

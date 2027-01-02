@@ -132,6 +132,8 @@ export interface Chance {
   to: (turn: number) => void;
 }
 
+/** For so many milliseconds a question does not take a tap for an answer: nobody has read it yet. */
+const UNSURE = 450;
 /** For so many milliseconds a page that comes up at the end of a battle does not answer. */
 const LONG = 700;
 
@@ -314,9 +316,13 @@ export class Screens {
 
   /** The back button of the phone. Pages without a way back stay as they are, only the title says no. */
   back(): boolean {
-    if (this.root.classList.contains('title')) return false;
+    if (this.atTitle) return false;
     this.retreat?.();
     return true;
+  }
+
+  get atTitle(): boolean {
+    return this.root.classList.contains('title');
   }
 
   /** A film or a drawn place lies over the whole board. */
@@ -1069,13 +1075,31 @@ export class Screens {
     }, null);
   }
 
-  pause(settings: Settings, actions: { go: () => void; again: () => void; leave: () => void; change: (settings: Settings) => void; known: Campaign | null; level?: LevelRow }, what: 'mission' | 'riddle' | 'watch' = 'mission'): void {
-    this.show('choice menu', `
+  /** `asks`: beginning again costs a battle that is under way. */
+  pause(settings: Settings, actions: { go: () => void; again: () => void; leave: () => void; change: (settings: Settings) => void; known: Campaign | null; level?: LevelRow; asks?: boolean }, what: 'mission' | 'riddle' | 'watch' = 'mission'): void {
+    let sure = actions.asks ? Infinity : 0;
+    const page = this.show('choice menu', `
       <h2>${t('Paused')}</h2>
       <div class="stack"><button type="button" class="big" data-go="go" data-first>${t('Continue')}</button>${this.switches(settings)}
-      ${levelRow(actions.level)}<button type="button" data-go="help">${t('How to play')}</button><button type="button" data-go="again">${what === 'riddle' ? t('Start this riddle again') : what === 'watch' ? t('Start a new watch') : t('Start this mission again')}</button><button type="button" data-go="leave">${t('Leave')}</button></div>`, {
-      ...actions, ...this.toggles(settings, actions.change, (changed) => this.pause(changed, actions, what)), help: () => this.help(() => this.pause(settings, actions, what), actions.known), level: () => actions.level!.open(),
+      ${levelRow(actions.level)}<button type="button" data-go="help">${t('How to play')}</button><button type="button" data-go="again">${what === 'riddle' ? t('Start this riddle again') : what === 'watch' ? t('Start a new watch') : t('Start this mission again')}</button><button type="button" data-go="leave">${t('Leave')}</button></div><p class="heard" role="status"></p>`, {
+      ...actions,
+      // The second tap in the same place is the yes, but not that of a finger that has tapped twice.
+      again: () => {
+        if (sure === Infinity) {
+          const question = t('Are you sure? This battle will be lost.');
+          const button = page.querySelector('[data-go=again]')!;
+          button.classList.add('sure');
+          button.insertAdjacentHTML('beforeend', `<small>${question}</small>`);
+          page.querySelector('[role=status]')!.textContent = question;
+          sure = performance.now() + UNSURE;
+        } else if (performance.now() >= sure) actions.again();
+      },
+      ...this.toggles(settings, actions.change, (changed) => this.pause(changed, actions, what)), help: () => this.help(() => this.pause(settings, actions, what), actions.known), level: () => actions.level!.open(),
     }, actions.go);
+    // A key that is held down would answer the question by itself.
+    page.addEventListener('keydown', (event) => {
+      if (event.repeat && (event.target as HTMLElement).dataset.go === 'again') event.preventDefault();
+    });
   }
 
   settings(settings: Settings, actions: { change: (settings: Settings) => void; back: () => void; language: () => void; install: () => void; luggage: Moving; known: Campaign | null; level?: LevelRow }): void {

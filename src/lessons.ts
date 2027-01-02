@@ -251,16 +251,31 @@ export const parting = (b: Battle, events: readonly Event[], after: Battle): str
   return after.result === 'won' ? t('Nobody is left that attacks. The others go into the water by themselves when the turn ends, and the mission is won.') : t('Nobody is left that attacks. The others go into the water by themselves when the turn ends.');
 };
 
-/** The sum of what is about to happen to somebody, in words. Nothing if the number on the board says it all, but that somebody will fall is always said. */
-export const sumUp = ({ loss, heal, dies }: { loss: number; heal: number; dies: boolean }, what: string): string => {
+/** What `reasons` gives, as it goes into a sentence. The same blow twice is said once. */
+const spelled = (what: string): string => {
   // Polish reads it as a sentence: "łupnięcie 3 i splunięcie 1".
   const each = what.split(', ');
-  // The same blow twice is said once.
   const once = [...new Set(each)].map((one) => {
     const times = each.filter((other) => other === one).length;
     return times > 1 ? `${one} ×${times}` : one;
   });
-  const all = language === 'pl' ? listed(once.map(small)) : once.join(', ');
+  return language === 'pl' ? listed(once.map(small)) : once.join(', ');
+};
+
+/** Whom a walk has just put a blow on: those who fall by it come first, and of one alone it is said by what. */
+export const struckNews = (b: Battle, events: readonly Event[], struck: readonly { unit: Unit; dies: boolean }[]): string => {
+  const names = (some: typeof struck): string => listed(some.map(({ unit }) => CREW[unit.kind as CrewKind].name));
+  const [falls, hurt] = [struck.filter(({ dies }) => dies), struck.filter(({ dies }) => !dies)];
+  const what = falls.length === 1 ? spelled(reasons(b, events, falls[0]!.unit.id)) : '';
+  return [
+    falls.length === 0 ? '' : falls.length > 1 ? t('Now {names} will fall.|several', { names: names(falls) }) : what ? t('Now {names} will fall: {what}.', { names: names(falls), what }) : t('Now {names} will fall.', { names: names(falls) }),
+    hurt.length === 0 ? '' : t(hurt.length > 1 ? 'Now the blow hits {names}.|several' : 'Now the blow hits {names}.', { names: names(hurt) }),
+  ].filter(Boolean).join(' ');
+};
+
+/** The sum of what is about to happen to somebody, in words. Nothing if the number on the board says it all, but that somebody will fall is always said. */
+export const sumUp = ({ loss, heal, dies }: { loss: number; heal: number; dies: boolean }, what: string): string => {
+  const all = spelled(what);
   return [
     dies && what ? t('Will fall: {what}.', { what: all }) : !what.includes(',') ? '' : t('Would lose {n}: {what}.', { n: loss, what: all }),
     heal > 0 && loss > 0 ? t('Then gets {n} back.', { n: heal }) : '',
