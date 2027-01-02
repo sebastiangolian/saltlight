@@ -221,6 +221,8 @@ svg { width: 24px; height: 24px; flex: none; }
 /* Not the pointer: it is as long as the way to whoever the signs are about. */
 .label.marked .signs :not(.lead) > svg { width: 18px; height: 18px; }
 .label.marked .signs .plan { height: 26px; }
+/* One blow of several is being looked at, and this is not it. */
+.signs .plan.other { opacity: 0.45; }
 .label.marked .signs .hp { min-width: 27px; height: 25px; }
 /* Among words. */
 .signs.said { display: inline-flex; vertical-align: -4px; margin: -3px 1px; }
@@ -384,6 +386,7 @@ button[hidden] { display: none !important; }
 /* The question stands under what it is about, in the same place. */
 .stack .sure { flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding-block: 5px; border-color: #ff9c86; }
 .stack .sure small { color: #ffb3a1; }
+.stack .offer.sure:not(.way) { border: 2px solid #ff9c86; }
 .wide { width: 100%; flex: none; }
 .wide.glow { border-color: var(--amber); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }

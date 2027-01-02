@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { run } from '../src/game/battle';
-import { fallsIn } from '../src/game/falls';
+import { fallsIn, type Blow } from '../src/game/falls';
 import type { Battle, Event, Unit } from '../src/game/state';
 import { DIRS, step } from '../src/core/grid';
 import { table } from './table';
-import { about, blasts, carried, chestNews, fates, forgotten, growthNews, idle, inVain, LESSONS, lessonText, parting, reasons, redCells, sumUp, toll } from '../src/lessons';
+import { about, blasts, carried, chestNews, fallNews, fates, forgotten, growthNews, idle, inVain, LESSONS, lessonText, parting, reasons, redCells, sumUp, toll } from '../src/lessons';
 import { cellOf, reachable, targets, terrain } from '../src/game/board';
 import { helped, HELPS } from '../src/game/helps';
 import { CREW, FOES } from '../src/game/kinds';
@@ -268,11 +268,11 @@ describe('how somebody fell', () => {
   it('names the attack, the turn, and the sea only when it was the sea', () => {
     const b = declare(scene(['s....', 'M....', '.....', '.....'], { flood: 5 }), 'shuck', 'pinch', { dir: 2 });
     find(b, 'mara').hp = 1;
-    expect(fell(b, run(b, { do: 'end' }).events)).toEqual([{ kind: 'mara', turn: 1, how: 'Shuck, 1 damage', sea: false }]);
+    expect(fell(b, run(b, { do: 'end' }).events)).toEqual([{ kind: 'mara', turn: 1, how: "Shuck's Pinch, 1 damage", sea: false }]);
     // More than one blow: the sum first, and then whose they were.
     const two = declare(declare(scene(['.s...', '.Md..', '.....']), 'shuck', 'pinch', { dir: 2 }), 'drudge', 'slam', { dir: 3 });
     find(two, 'mara').hp = 4;
-    expect(fell(two, run(two, { do: 'end' }).events)).toMatchObject([{ kind: 'mara', how: '4 damage (Shuck 2, Drudge 2)' }]);
+    expect(fell(two, run(two, { do: 'end' }).events)).toMatchObject([{ kind: 'mara', how: "4 damage (Shuck's Pinch 2, Slam 2)" }]);
     const low = scene(['s....', '.....', '.....', 'M....'], { flood: 1 });
     find(low, 'mara').hp = 1;
     expect(fell(low, run(low, { do: 'end' }).events)).toMatchObject([{ kind: 'mara', sea: true }]);
@@ -286,16 +286,27 @@ describe('how somebody fell', () => {
     expect(fell(thrown, run(thrown, { do: 'end' }).events)).toMatchObject([{ kind: 'mara', sea: false }]);
   });
 
+  it('calls a blow by the name it has on the board, and says whose it was only where that name does not', () => {
+    const how = (...blows: Blow[]): string => fates({ fallen: ['juno'], falls: [{ kind: 'juno', turn: 2, blows, sea: false }] })[0]!.how;
+    const wave: Blow = { amount: 2, by: 'undertow', with: 'wave' };
+    expect(how(wave, { amount: 1, by: 'undertow', with: 'surge' })).toBe('3 damage (Breaker 2, Surge 1)');
+    expect(how(wave)).toBe('Breaker, 2 damage');
+    // Three kinds of creatures pinch, and two of them may have done it.
+    expect(how(wave, { amount: 2, by: 'hullback', with: 'pinch' }, { amount: 1, cause: 'crash' })).toBe("5 damage (Breaker 2, Hullback's Pinch 2, knocked into something 1)");
+    expect(how({ amount: 2, by: 'shuck', with: 'pinch' }, { amount: 2, by: 'shuck', with: 'pinch' })).toBe("4 damage (Shuck's Pinch 2 ×2)");
+    expect(fallNews([{ kind: 'juno', turn: 2, blows: [wave, { amount: 1, by: 'undertow', with: 'surge' }], sea: false }])).toBe('Juno is down: 3 damage (Breaker 2, Surge 1).');
+  });
+
   it('is kept in the battle, turn after turn, also through a break, and a turn that is taken back never happened', () => {
     const b = declare(scene(['s....', 'M...J', '....s']), 'shuck', 'pinch', { dir: 2 });
     for (const kind of ['mara', 'juno'] as const) find(b, kind).hp = 1;
     const first = JSON.parse(JSON.stringify(run(b, { do: 'end' }).battle)) as Battle;
     expect(b.falls).toBeUndefined();
-    expect(fates(first)).toEqual([{ kind: 'mara', turn: 1, how: 'Shuck, 1 damage' }]);
+    expect(fates(first)).toEqual([{ kind: 'mara', turn: 1, how: "Shuck's Pinch, 1 damage" }]);
     for (const foe of first.units.filter(({ side }) => side === 'foe')) foe.intents = [];
     first.marks = [{ x: find(first, 'juno').x, y: find(first, 'juno').y, foe: 'shuck' }];
     const second = run(first, { do: 'end' }).battle;
-    expect(fates(second)).toEqual([{ kind: 'mara', turn: 1, how: 'Shuck, 1 damage' }, { kind: 'juno', turn: 2, how: 'ring, 1 damage' }]);
+    expect(fates(second)).toEqual([{ kind: 'mara', turn: 1, how: "Shuck's Pinch, 1 damage" }, { kind: 'juno', turn: 2, how: 'ring, 1 damage' }]);
     // A battle from an older version knows only who fell before.
     expect(fates({ fallen: ['rook', 'juno'], falls: second.falls!.slice(1) })).toEqual([{ kind: 'rook', how: '' }, { kind: 'juno', turn: 2, how: 'ring, 1 damage' }]);
   });

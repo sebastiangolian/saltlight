@@ -7,7 +7,7 @@ import type { AttackId } from './game/attacks';
 import { allowed, floodRow, puller, run, SEA_DAMAGE } from './game/battle';
 import { at, attackOf, blockAt, cellsOf, covered, floods, goalLamps, isAid, isLit, lampsBy, lightOf, pumpBy, reachable, struck, targets, terrain, unitAt, unitById, wardOf, inside, walkable } from './game/board';
 import type { GiftId } from './game/gifts';
-import { about, aboutThem, aboutTilt, blasts, carried, chestNews, forgotten, growthNews, crossed, crossText, fading, furyNews, hunted, huntersOf, fallNews, idle, inVain, isMarked, lampNews, LESSONS, lessonText, nearsHalf, parting, reasons, redCells, renew, roughNews, snuffed, struckNews, sumUp, toll, waves, type Lesson, type Snuffed } from './lessons';
+import { about, aboutThem, aboutTilt, blasts, blowsOf, blowText, carried, chestNews, forgotten, growthNews, crossed, crossText, fading, furyNews, hunted, huntersOf, fallNews, idle, inVain, isMarked, lampNews, LESSONS, lessonText, movedBy, nearsHalf, parting, reasons, redCells, renew, roughNews, snuffed, struckNews, sumUp, toll, waves, type Lesson, type Snuffed } from './lessons';
 import { doomed, laneCells, namesLane } from './barrels';
 import { costsOf, darkened, foretell, halvedBy, halvedInHand, type Costs } from './foretell';
 import { taskOf, whyLost, type Dared } from './game/dares';
@@ -25,7 +25,7 @@ import { momentOf } from './game/moment';
 import type { Battle, Command, Event, Prop, Unit } from './game/state';
 import { fallsIn } from './game/falls';
 import type { Marks, Pushed } from './render/board';
-import { bestBlast, bestPlace, bestStrike, emptyText, harmText, insteadText, isBarred, missed, noRoom, noWay, sparedText, spoiling, throughBrine, why, whyNot, wouldKill, wouldKillText } from './reach';
+import { besideText, bestBlast, bestPlace, bestStrike, caughtBeside, emptyText, harmText, insteadText, isBarred, missed, noRoom, noWay, sparedText, spoiling, throughBrine, why, whyNot, wouldKill, wouldKillText } from './reach';
 import { Reel } from './reel';
 import { portrait } from './render/portraits';
 import type { Stage } from './render/stage';
@@ -233,6 +233,8 @@ export class Play {
   /** Takes away the line about lamps with the next tap or key. */
   private wipe: (() => void) | null = null;
   private looked: number | null = null;
+  /** Which of its blows is shown alone, if it has more than one this turn: every tap on it goes on to the next one, and then to all of them. */
+  private stroke = 0;
   /** An attack without a use left was meant for that creature, and nothing harmless could take its place. */
   private usedUp: { unit: number; foe: number; attack: AttackId } | null = null;
   /** It was tapped once more: the reason has been read, and now it is about the creature itself. */
@@ -594,6 +596,13 @@ export class Play {
     if (!this.busy && !this.over) {
       const coming = this.foresee();
       Object.assign(marks, redCells(battle, this.ahead, this.looked === this.fresh ? null : this.looked));
+      const { single } = this;
+      if (single) {
+        // The others step back, and so does their way.
+        const own = new Set([...single.hits, ...single.cells].map((cell) => at(battle, cell)));
+        marks.dim = [...(marks.danger ?? [])].filter((cell) => !own.has(cell));
+        marks.path = [...(marks.path ?? [])].filter((cell) => own.has(cell));
+      }
       const row = waves(battle);
       if (row !== null) marks.flood = Array.from({ length: battle.w }, (_, x) => ({ x, y: row })).filter((cell) => terrain(battle, cell) !== 'wall').map((cell) => at(battle, cell));
       if (this.pending && this.pending.do !== 'end') {
@@ -610,7 +619,7 @@ export class Play {
         const cells = targets(battle, unit, this.attack);
         marks.aim = cells.map((cell) => at(battle, cell));
         const wet = throughBrine(battle, unit, this.attack);
-        this.within = new Set([...cells.flatMap((cell) => unitAt(battle, cell)?.id ?? []), ...wet.keys()]);
+        this.within = new Set([...cells.flatMap((cell) => unitAt(battle, cell)?.id ?? []), ...wet.keys(), ...caughtBeside(battle, unit, this.attack)]);
         marks.prey = [...cells.filter((cell) => unitAt(battle, cell)?.side === 'foe'), ...[...wet.keys()].flatMap((id) => cellsOf(unitById(battle, id)!).filter((cell) => terrain(battle, cell) === 'brine'))].map((cell) => at(battle, cell));
         this.half = new Set([...halvedInHand(battle, unit, this.attack, cells), ...[...wet].flatMap(([id, half]) => (half ? [id] : []))]);
       }
@@ -627,6 +636,10 @@ export class Play {
         this.forecast = coming;
         // Where people would be thrown or dragged.
         marks.pushed = this.dimmed(this.thrown);
+        if (single) {
+          const moved = movedBy(this.ahead, single);
+          marks.pushed = this.thrown.map((one) => (moved.has(one.id) ? one : { ...one, faint: true }));
+        }
       }
       if (this.pending && this.pending.do !== 'end') {
         // Of what is being shown, all the steps count: the one after this may be what saves them, or what does not.
@@ -895,7 +908,9 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     const picture = portrait(foe.kind);
     const gone = this.usedUp && this.usedUp.unit === unit?.id && this.usedUp.foe === foe.id && unit.charges[this.usedUp.attack] === 0 ? this.usedUp.attack : null;
     const reason = !unit ? '' : this.attack ? `${t('Out of reach.')} ${why(battle, unit, this.attack, foe)}` : gone ? refusedText(emptyText(gone, attackOf(unit, gone).name), harmText(battle, unit, foe), info.name) : whyNot(battle, unit, foe);
-    if (!fresh && !this.more && reason) return { title: `${info.name}.`, text: `${reason}${this.unread || this.recalls === foe.id ? ` ${info.text}` : ''}${this.framed ? ` ${t(CORNERS.text)}` : ''}`, picture };
+    const { single, strokes } = this;
+    const turn = single ? blowText(foe, single.attack, this.stroke + 1, strokes.length) : foe.intents.length > (info.boss && this.more ? 0 : 1) ? t('This turn: {attacks}.', { attacks: foe.intents.map(({ attack }) => `${attackOf(foe, attack).name} ${attackOf(foe, attack).damage}`).join(t(', then ')) }) : '';
+    if (!fresh && !this.more && reason) return { title: `${info.name}.`, text: `${strokes.length > 0 ? `${turn} ` : ''}${reason}${this.unread || this.recalls === foe.id ? ` ${info.text}` : ''}${this.framed ? ` ${t(CORNERS.text)}` : ''}`, picture };
     const text: string[] = [];
     const coming = this.forecast.get(foe.id);
     const blow = foe.intents.map(({ attack }) => attackOf(foe, attack).damage).filter((damage) => damage > 0);
@@ -904,7 +919,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     if (!fresh && coming?.threat && coming.loss > 0 && !coming.leaves) text.push(coming.dies ? t('Falls by itself when the turn ends.') : t('Loses {n} by itself when the turn ends.', { n: coming.loss }));
     if (!fresh && coming?.leaves) text.push(t('Goes into the water by itself.'));
     if (foe.stuck === battle.turn) text.push(t('It is stuck and will do nothing this turn.'));
-    if (foe.intents.length > (info.boss && this.more ? 0 : 1)) text.push(t('This turn: {attacks}.', { attacks: foe.intents.map(({ attack }) => `${attackOf(foe, attack).name} ${attackOf(foe, attack).damage}`).join(t(', then ')) }));
+    if (turn) text.push(turn);
     const bolt = info.boss ? helpsOn(battle).find(({ kind }) => kind === 'bolt') : undefined;
     const kind = `${info.text}${info.later && (this.more || nearsHalf(foe)) ? ` ${info.later}` : ''}${bolt ? ` ${bolt.text}` : ''}`;
     // Of one that is new, what it is comes first. Of any other what it does now: the rest may be longer than the panel.
@@ -912,6 +927,16 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     else text.push(kind);
     if (!short && info.move > 0 && (!fresh || this.options.met.length <= 3)) text.push(t(CORNERS.text));
     return { title: fresh ? `${t('New:')} ${info.name}.` : `${info.name}, ${t('{hp} of {most} health', { hp: foe.hp, most: foe.maxHp })}.`, text: text.filter(Boolean).join(' '), picture };
+  }
+
+  /** All blows of the creature that is looked at, if it has more than one this turn. Whoever is only being introduced shows them together. */
+  private get strokes(): ReturnType<typeof blowsOf> {
+    const found = this.looked === null || this.looked === this.fresh ? [] : blowsOf(this.ahead, this.looked);
+    return found.length > 1 ? found : [];
+  }
+  /** The one of them that is shown alone. */
+  private get single(): ReturnType<typeof blowsOf>[number] | null {
+    return this.strokes[this.stroke] ?? null;
   }
 
   /** Whom a walk of somebody else has just put a blow on. */
@@ -1163,15 +1188,17 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       return { title: t('That is the end of the dare.'), text: `${hunted(this.battle, walker, [command.to]).length > 0 ? `${crossText(this.battle, walker)} ` : ''}${t('Walk there anyway?')}` };
     }
     if (command.do !== 'attack') return { title: '', text: '' };
-    const { name, text, dark } = foretell(this.battle, command);
+    const { name, text, cold, dark } = foretell(this.battle, command);
     const swapped = this.swapped?.command === command ? this.swapped : null;
     // What was chosen stays. If something else would kill, that is said, but not to whoever is being shown a move.
     const foe = this.preyOf(command);
     const better = swapped || this.showing ? null : wouldKill(this.battle, command, foe);
     const unit = unitById(this.battle, command.id)!;
+    // That the fire takes more than one cell is said once, and the board shows which.
+    const near = besideText(this.battle, command, foe);
     return {
       title: swapped ? `${insteadText(unit, swapped.from, command.attack, foe!)}:` : `${name}:`,
-      text: [`${text}.`, better ? wouldKillText(attackOf(unit, better).name) : this.quick === command ? sparedText(this.battle, unit, foe!) : '', dark].filter(Boolean).join(' '),
+      text: [`${near ? cold : text}.`, near, better ? wouldKillText(attackOf(unit, better).name) : this.quick === command ? sparedText(this.battle, unit, foe!) : '', dark].filter(Boolean).join(' '),
     };
   }
 
@@ -1652,7 +1679,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     // One that nobody has chosen is not in hand.
     const attack = this.lent || this.showing ? null : this.pending?.do === 'attack' ? this.pending.attack : this.attack;
     if (!attack || !unit) return this.reached.has(id);
-    return targets(battle, unit, attack).some((cell) => unitAt(battle, cell)?.id === id) || throughBrine(battle, unit, attack).has(id);
+    return targets(battle, unit, attack).some((cell) => unitAt(battle, cell)?.id === id) || throughBrine(battle, unit, attack).has(id) || caughtBeside(battle, unit, attack).has(id);
   }
 
   /** Whoever stands in front cannot be hit now, but somebody who is drawn there as well can. On its own cell the one in front is meant all the same. */
@@ -1746,6 +1773,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     this.settle();
     this.attack = lent ? null : attack;
     this.looked = subject.id;
+    this.stroke = 0;
     this.behind = behind;
     this.more = true;
     if (!this.options.met.includes(subject.kind as FoeKind)) this.options.met.push(subject.kind as FoeKind);
@@ -1971,6 +1999,16 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     }
     if (who) {
       const again = open === who.id;
+      // Its blows one after the other, and then all of them. After that a tap means what it always does.
+      const strokes = blowsOf(this.ahead, who.id).length;
+      if (again && strokes > 1 && this.stroke < strokes) {
+        this.options.sound('tap');
+        this.attack = tried;
+        this.looked = who.id;
+        this.stroke += 1;
+        this.refresh();
+        return;
+      }
       const best = unit && !unit.acted ? bestStrike(battle, unit, who) : null;
       const from = best ? tried ?? aimed ?? empty ?? this.ranOut(unit!, who) : null;
       // In the place of what was meant comes only what hurts nobody. Otherwise it is said why that one does not get there.
@@ -1991,6 +2029,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
         // The attack stays in hand, so that another target or another place can be tried. The card says why.
         this.attack = refused ? (unit!.charges[refused] === 0 ? null : refused) : tried;
         this.looked = who.id;
+        this.stroke = 0;
         // A second tap means the blow, here as everywhere. There is none, and the reason is there once more.
         this.more = false;
         if (!again) {
@@ -2002,7 +2041,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
         if (!this.options.met.includes(who.kind as FoeKind)) this.options.met.push(who.kind as FoeKind);
       }
       this.refresh();
-      if (again && !quick) this.hud.nudge('reach');
+      if (again && !quick && strokes < 2) this.hud.nudge('reach');
       return;
     }
     const lamp = cell ? blockAt(battle, cell) : undefined;
@@ -2089,9 +2128,9 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       const command = { do: 'attack', id: unit.id, attack, at: { x: place.x, y: place.y } } as const;
       if (allowed(this.battle, command)) return command;
     }
-    // Some of a big creature is in reach, and that is as good as all of it. The same goes for one that stands in brine that a blow runs through. What is being aimed at it already stays.
+    // Some of a big creature is in reach, and that is as good as all of it. The same goes for one that stands in brine that a blow runs through, and for one beside a cell from where fire or a blast gets to it. What is being aimed at it already stays.
     const foe = unitAt(this.battle, cell) ?? body;
-    if (foe?.side !== 'foe' || (foe.size === 1 && !attackOf(unit, attack).shock)) return null;
+    if (foe?.side !== 'foe') return null;
     const { pending } = this;
     if (pending?.do === 'attack' && pending.id === unit.id && pending.attack === attack && this.preyOf(pending)?.id === foe.id) return pending;
     const command = bestPlace(this.battle, unit, attack, foe);
@@ -2520,7 +2559,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     this.hud.hushed = this.blows && (this.busy || this.over);
     this.view.update(dt);
     this.reel?.update(dt);
-    this.hud.label(this.view.units.values(), this.battle.props, this.stage, this.busy ? new Map() : this.forecast, about, { chosen: this.busy ? null : this.selected, half: this.busy ? NOBODY : this.half, strange: this.busy || this.over ? NOBODY : this.strangers, spent: this.busy ? NOBODY : this.spent, within: this.within, focus: this.looked !== null && this.looked !== this.fresh, marks: this.busy ? [] : this.battle.marks, turn: this.battle.turn, doomed: this.busy ? NOBODY : this.doomed, falls: this.falls, fades: this.fades, struck: this.struckNow, roams: this.roams, reached: this.reached, meant: this.explaining ? this.meant : null, wet: this.busy || (this.pending && this.pending.do !== 'end') ? NOBODY : this.wet });
+    this.hud.label(this.view.units.values(), this.battle.props, this.stage, this.busy ? new Map() : this.forecast, about, { chosen: this.busy ? null : this.selected, half: this.busy ? NOBODY : this.half, strange: this.busy || this.over ? NOBODY : this.strangers, spent: this.busy ? NOBODY : this.spent, within: this.within, focus: this.looked !== null && this.looked !== this.fresh, blow: this.busy || !this.single ? null : this.stroke, marks: this.busy ? [] : this.battle.marks, turn: this.battle.turn, doomed: this.busy ? NOBODY : this.doomed, falls: this.falls, fades: this.fades, struck: this.struckNow, roams: this.roams, reached: this.reached, meant: this.explaining ? this.meant : null, wet: this.busy || (this.pending && this.pending.do !== 'end') ? NOBODY : this.wet });
   }
 
   /** For tests: the middle of a cell on the screen. */

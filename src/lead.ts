@@ -4,6 +4,7 @@ import { unitById, wardOf } from './game/board';
 import type { Battle, Command } from './game/state';
 import { goodMove, type Heeds, type Idea } from './game/thinker';
 import { hintOf, isDire, isHelp, isTold, opens, plight, strikers, type Haven, type Hint, type HintKind, type Rescue, type Told } from './hint';
+import { howOf } from './how';
 import { after } from './idea';
 
 /**
@@ -50,7 +51,7 @@ export function* leading(b: Battle, heeds?: Heeds, told?: readonly Told[]): Gene
   const lost = guarded === undefined ? victims : [guarded];
   const isLost = lost.length > 0 && !all.some((note) => lost.some((i) => note.left[i]! > 0));
   const first = idea && hintOf(b, idea.does);
-  if (first && FIRST.includes(first.kind) && !(isLost && first.kind === 'falls')) return yield* besides(b, tidy(b, idea, first, notes), ours, notes);
+  if (first && FIRST.includes(first.kind) && !(isLost && first.kind === 'falls')) return yield* besides(b, simpler(b, tidy(b, idea, first, notes), ours, notes, told), ours, notes);
   // Nobody can prevent it alone.
   const joint = isLost ? yield* together(b, lost.map((i) => ours[i]!.id), idea, all, heeds) : null;
   if (joint) return joint;
@@ -60,7 +61,7 @@ export function* leading(b: Battle, heeds?: Heeds, told?: readonly Told[]): Gene
   const found = yield* pick(told);
   // With nothing else to say, it is said once more.
   const lead = found || !told?.length ? found : yield* pick();
-  return lead && (yield* besides(b, lead, ours, notes));
+  return lead && (yield* besides(b, simpler(b, lead, ours, notes, told), ours, notes));
 }
 
 /** Where several people fall and this order saves only some of them, who can save another one after it. All of it together holds, and nobody else falls for it. */
@@ -242,6 +243,17 @@ function* clears(b: Battle, id: number, fair: readonly Note[]): Generator<undefi
   }
   return [];
 }
+
+/** Nobody has to take a blow for somebody who can simply walk away from it, if that leaves everybody at least as well off. Whoever has heard that they can hears of the other way. */
+const simpler = (b: Battle, lead: Idea, ours: readonly { id: number }[], notes: readonly Note[], told?: readonly Told[]): Idea => {
+  const hint = hintOf(b, lead.does, undefined, told ? { told } : {});
+  const was = notes.find(({ does }) => does === lead.does);
+  const i = ours.findIndex(({ id }) => id === hint.helps);
+  const one = hint.helps === lead.id ? undefined : unitById(b, hint.helps ?? -1);
+  if (!was || !one || isTold(told, one, notes[0]!.left[i]!) || !howOf(b, lead.does, hint)?.blocks) return lead;
+  const [own] = notes.filter(({ id, does, left }) => id === one.id && does.length === 1 && does[0]!.do === 'move' && left.every((n, j) => n >= was.left[j]!)).sort((a, z) => z.score - a.score);
+  return own && hintOf(b, own.does).helps === one.id ? { id: own.id, does: own.does } : lead;
+};
 
 /** What is said to be a walk begins with it, if there is as good an order that does. */
 const tidy = (b: Battle, { id, does }: Idea, hint: Hint, notes: readonly Note[]): Idea => {

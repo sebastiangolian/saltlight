@@ -523,7 +523,27 @@ test('another level is offered after a second defeat, and after three clean wins
   // The page may be closed here.
   await expect(page.getByRole('button', { name: /^Switch to Calm/ })).toBeVisible();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('saltlight')!).campaign.lost)).toBe('boilers');
-  await page.getByRole('button', { name: /^Switch to Calm/ }).tap();
+  // It lies where "End turn" was a moment ago: the first tap only asks, in its place, also one of a finger that taps twice.
+  const calm = page.getByRole('button', { name: /^Switch to Calm/ });
+  await expect(calm).toContainText('More health');
+  const question = 'Are you sure? The mission starts again on Calm.';
+  const level = () => page.evaluate(() => JSON.parse(localStorage.getItem('saltlight')!).campaign.difficulty);
+  // For a moment the page takes no taps at all.
+  await expect(async () => {
+    await calm.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+    await expect(calm).toContainText(question, { timeout: 500 });
+  }).toPass({ timeout: 60_000 });
+  const box = (await calm.boundingBox())!;
+  await expect(page.locator('.screens [role=status]')).toHaveText(question);
+  // What it changes has been said, and is not said twice.
+  await expect(calm).not.toContainText('More health');
+  expect(await level()).toBe('steady');
+  await expect(page.locator('.lost')).toBeVisible();
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.dataset.go, { x: box.x + box.width / 2, y: box.y + box.height / 2 })).toBe('level');
+  await expect(async () => {
+    await calm.tap({ timeout: 1000 });
+    await expect(page.locator('.lost')).toHaveCount(0, { timeout: 1000 });
+  }).toPass({ timeout: 60_000 });
   await settled(page);
   expect(await page.evaluate(() => [JSON.parse(localStorage.getItem('saltlight')!).campaign.difficulty, window.app.play!.battle.turn])).toEqual(['calm', 1]);
 

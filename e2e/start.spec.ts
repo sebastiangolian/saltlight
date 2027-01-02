@@ -239,7 +239,7 @@ test('the night watch ends with a result and keeps the best one', async ({ page 
   await page.getByRole('button', { name: 'End', exact: true }).tap();
   await expect(page.getByRole('heading', { name: 'Your longest watch' })).toBeVisible();
   // One turn can be taken back, also the one that lost everything.
-  await expect(page.locator('.fell')).toContainText(/Mara, turn 6: Shuck, \d+ damage/);
+  await expect(page.locator('.fell')).toContainText(/Mara, turn 6: Shuck's Pinch, \d+ damage/);
   await page.getByRole('group', { name: 'Take back' }).getByRole('button').last().tap();
   await settled(page);
   await expect(page.locator('.screens.open')).toHaveCount(0);

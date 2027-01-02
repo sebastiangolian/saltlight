@@ -151,6 +151,20 @@ export const redCells = (b: Battle, events: readonly Event[], only: number | nul
   return { danger, path };
 };
 
+/** The blows of one creature, as they will really fall, one after the other. */
+export const blowsOf = (events: readonly Event[], id: number): Extract<Event, { t: 'attack' }>[] => events.filter((event): event is Extract<Event, { t: 'attack' }> => event.t === 'attack' && event.id === id);
+/** One of several blows of a creature, in words. */
+export const blowText = (foe: Unit, attack: AttackId, n: number, all: number): string => {
+  const { damage } = attackOf(foe, attack);
+  return t('Blow {n} of {all}: {name}, {damage}.', { n, all, name: blowName(attack), damage: many(damage, '{n} damage', '{n} damage') });
+};
+/** Whom this one blow pushes or drags. */
+export const movedBy = (events: readonly Event[], blow: Event): Set<number> => {
+  const after = events.slice(events.indexOf(blow) + 1);
+  const end = after.findIndex(({ t: what }) => ['attack', 'heel', 'marks', 'intents'].includes(what));
+  return new Set((end < 0 ? after : after.slice(0, end)).flatMap((event) => (event.t === 'push' || event.t === 'bump' ? [event.id] : [])));
+};
+
 /** Where the blows land that cost this person health: all of such a blow, and all of an explosion. */
 export const aboutThem = (b: Battle, events: readonly Event[], { id }: Unit): Set<number> => {
   const found = new Set<number>();
@@ -168,18 +182,32 @@ export const aboutThem = (b: Battle, events: readonly Event[], { id }: Unit): Se
 /** What else than an attack costs health. */
 const CAUSES: Record<Cause, string> = { fire: t('fire'), ring: t('ring'), explosion: t('explosion'), water: t('water'), sea: t('sea'), spikes: t('spikes'), crystal: t('crystal'), crash: t('knocked into something'), roll: FOES.ballast.name };
 
-/** Everything that costs somebody health, in words. With the names of the creatures, or else with those of their attacks. */
-const worded = (blows: readonly Blow[], creatures: boolean): { what: string; amount: number }[] =>
-  blows.map(({ amount, by, with: attack, cause }) => ({ amount, what: cause ? CAUSES[cause] : creatures && by !== undefined && by in FOES ? FOES[by as FoeKind].name : attack ? ATTACKS[attack].name : '' }));
+/** A blow in the middle of a sentence. */
+const blowName = (attack: AttackId): string => (language === 'pl' ? small(ATTACKS[attack].name) : ATTACKS[attack].name);
+/** Creatures of several kinds have it, so its name does not say whose it was. A great creature is the only one on its board. */
+const isShared = (attack: AttackId): boolean => Object.values(FOES).filter(({ boss, attacks }) => !boss && attacks.includes(attack)).length > 1;
+/** Everything that costs somebody health, in words, by the name that it has on the board. */
+const worded = (blows: readonly Blow[]): { what: string; amount: number }[] => blows.map(({ amount, with: attack, cause }) => ({ amount, what: cause ? CAUSES[cause] : attack ? ATTACKS[attack].name : '' }));
+/** The same for whoever has no board before them: also whose it was, where the name of the blow does not say that. */
+const retold = (blows: readonly Blow[]): { what: string; amount: number }[] =>
+  blows.map(({ amount, by, with: attack, cause }) => ({ amount, what: cause ? CAUSES[cause] : !attack ? '' : by !== undefined && by in FOES && isShared(attack) ? t("{name}'s {blow}", { name: FOES[by as FoeKind].name, blow: blowName(attack) }) : blowName(attack) }));
 const summed = (parts: readonly { what: string; amount: number }[]): string => parts.map(({ what, amount }) => `${what} ${amount}`.trim()).join(', ');
 
-/** What the health somebody is about to lose is made of: "Breaker 2, Surge 2, crash 1". */
-export const reasons = (b: Battle, events: readonly Event[], id: number): string => summed(worded(blowsOn(b, events, id), false));
+/** What is there twice is said once. */
+const repeated = (each: readonly string[]): string[] => [...new Set(each)].map((one) => {
+  const times = each.filter((other) => other === one).length;
+  return times > 1 ? `${one} ×${times}` : one;
+});
 
-/** The same afterwards, in words that need no board beside them: "Shuck, 5 damage", or "5 damage (Shuck 2, Drudge 3)". */
+/** What the health somebody is about to lose is made of: "Breaker 2, Surge 2, crash 1". */
+export const reasons = (b: Battle, events: readonly Event[], id: number): string => summed(worded(blowsOn(b, events, id)));
+
+/** The same afterwards, in words that need no board beside them: "Slam, 3 damage", or "5 damage (Shuck's Pinch 2, Slam 3)". The same blow twice is said once. */
 const cause = (parts: readonly { what: string; amount: number }[]): string => {
   const damage = many(parts.reduce((sum, { amount }) => sum + amount, 0), '{n} damage', '{n} damage');
-  return parts.length === 0 ? '' : parts.length > 1 ? `${damage} (${summed(parts)})` : [parts[0]!.what, damage].filter(Boolean).join(', ');
+  // A number stays with what it belongs to, as everywhere in Polish.
+  const each = repeated(summed(parts).split(', ')).map((one) => (language === 'pl' ? one.replace(/ (?=[\d×–])/g, '\u00a0') : one));
+  return parts.length === 0 ? '' : parts.length > 1 ? `${damage} (${each.join(', ')})` : [parts[0]!.what, damage].filter(Boolean).join(', ');
 };
 
 /**
@@ -234,8 +262,8 @@ export const toll = (unit: Unit, later: Unit | undefined, events: readonly Event
 
 /** What costs somebody health at the end of one turn and not at the end of another, in words: "pinch, sea". */
 export const fresh = (b: Battle, events: readonly Event[], other: Battle, others: readonly Event[], id: number): string => {
-  const old = worded(blowsOn(b, events, id), false).sort((one, two) => one.amount - two.amount);
-  const now = worded(blowsOn(other, others, id), false);
+  const old = worded(blowsOn(b, events, id)).sort((one, two) => one.amount - two.amount);
+  const now = worded(blowsOn(other, others, id));
   // The last blow takes no more than what is left, so the same one may cost less than before: that is nothing new. The biggest choose first.
   const known = new Set([...now].sort((one, two) => two.amount - one.amount).filter(({ what, amount }) => {
     const i = old.findIndex((one) => one.what === what && one.amount >= amount);
@@ -254,11 +282,7 @@ export const parting = (b: Battle, events: readonly Event[], after: Battle): str
 /** What `reasons` gives, as it goes into a sentence. The same blow twice is said once. */
 const spelled = (what: string): string => {
   // Polish reads it as a sentence: "łupnięcie 3 i splunięcie 1".
-  const each = what.split(', ');
-  const once = [...new Set(each)].map((one) => {
-    const times = each.filter((other) => other === one).length;
-    return times > 1 ? `${one} ×${times}` : one;
-  });
+  const once = repeated(what.split(', '));
   return language === 'pl' ? listed(once.map(small)) : once.join(', ');
 };
 
@@ -287,13 +311,13 @@ export interface Fate {
   kind: CrewKind;
   /** Nothing in a battle from an older version. */
   turn?: number;
-  /** "Shuck, 5 damage", or nothing when it is not known. */
+  /** "Slam, 3 damage", or nothing when it is not known. */
   how: string;
 }
 
 export const fates = ({ fallen, falls = [] }: Pick<Battle, 'fallen' | 'falls'>): Fate[] => [
   ...fallen.filter((kind) => !falls.some((fall) => fall.kind === kind)).map((kind) => ({ kind, how: '' })),
-  ...falls.map(({ kind, turn, blows, sea }) => ({ kind, turn, how: cause(worded(blows, true)) || (sea ? t('the sea') : '') })),
+  ...falls.map(({ kind, turn, blows, sea }) => ({ kind, turn, how: cause(retold(blows)) || (sea ? t('the sea') : '') })),
 ];
 
 /** Who of the crew the creatures' turn has just taken, and by what. */

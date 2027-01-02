@@ -1,4 +1,4 @@
-import { same, step, towards, walk, type Cell } from './core/grid';
+import { same, spread, step, towards, walk, type Cell } from './core/grid';
 import { gender, many, t } from './core/lang';
 import type { AttackId } from './game/attacks';
 import { lotOf } from './barrels';
@@ -6,7 +6,7 @@ import { allowed, dusk, run } from './game/battle';
 import { attackOf, blockAt, cellsOf, closes, reachable, stride, targets, terrain, unitAt, unitById, walkable, wardOf } from './game/board';
 import { CREW, FOES, WARDS, type CrewKind, type FoeKind, type WardKind } from './game/kinds';
 import type { Battle, Command, Prop, Unit } from './game/state';
-import { darkened, dooms } from './foretell';
+import { costsOf, darkened, dooms } from './foretell';
 
 /** Which attack a tap on a creature means, and what is said when there is none that gets there. */
 
@@ -66,8 +66,8 @@ export const isBarred = (b: Battle, unit: Unit, cell: Cell): boolean => {
 /** The attacks somebody can hurt with now. */
 const blows = (unit: Unit): AttackId[] => unit.attacks.filter((id) => attackOf(unit, id).damage > 0 && unit.charges[id] !== 0);
 
-/** `spoils`: it loses the dare, or puts out a lamp that has to burn here. `dims`: it puts out any lamp. */
-interface Blow { command: Strike; loss: number; kills: boolean; harm: boolean; spoils: boolean; dims: boolean; free: boolean }
+/** `spoils`: it loses the dare, or puts out a lamp that has to burn here. `dims`: it puts out any lamp. `near`: it is aimed at a cell beside the creature. */
+interface Blow { command: Strike; loss: number; kills: boolean; harm: boolean; spoils: boolean; dims: boolean; free: boolean; near?: true }
 /** Everybody whom an attack on this cell strikes itself, and whether the dark halves that. What it sets off is another matter. */
 const shocked = (b: Battle, unit: Unit, attack: AttackId, { x, y }: Cell): Map<number, boolean> =>
   new Map(run(b, { do: 'attack', id: unit.id, attack, at: { x, y } }).events.flatMap((event) => (event.t === 'hurt' && !event.cause ? [[event.id, event.dark] as const] : [])));
@@ -82,7 +82,31 @@ const strike = (b: Battle, unit: Unit, attack: AttackId, foe: Unit): Blow | null
   const wet = attackOf(unit, attack).shock ? cells.filter((cell) => !on(cell) && terrain(b, cell) === 'brine' && shocked(b, unit, attack, cell).has(foe.id)) : [];
   const blows = [...cells.filter(on), ...wet].map((place) => landing(b, unit, attack, foe, place));
   const [best] = blows.sort((one, two) => Number(one.harm) - Number(two.harm) || Number(one.spoils) - Number(two.spoils) || Number(two.kills) - Number(one.kills) || Number(one.dims) - Number(two.dims) || two.loss - one.loss);
-  return best ?? null;
+  return best ?? beside(b, unit, attack, foe, cells);
+};
+/**
+ * A creature that the attack does not get to, while a cell beside it is in reach: fire takes that cell and those around it, and so does a barrel that
+ * blows up. Of these cells the one that costs our own side least, by the end of the turn as well, and then the creature most. A barrel only
+ * where nobody pays for it and no lamp goes out, and not one that is about to roll into something, as in `bestBlast`.
+ */
+const beside = (b: Battle, unit: Unit, attack: AttackId, foe: Unit, cells: readonly Cell[]): Blow | null => {
+  const { splash, damage } = attackOf(unit, attack);
+  if (damage === 0) return null;
+  const keg = (cell: Cell): Prop | undefined => b.props.find((prop) => prop.kind === 'barrel' && same(prop, cell));
+  const far = (cell: Cell): number => Math.min(...cellsOf(foe).map((own) => spread(own, cell)));
+  const found = cells.flatMap((place) => {
+    const barrel = keg(place);
+    if (far(place) > 2 || !(splash || barrel) || (barrel && lotOf(b, barrel.id))) return [];
+    const blow = landing(b, unit, attack, foe, place);
+    if (blow.loss <= 0) return [];
+    const cost = [...costsOf(b, blow.command).each.values()].reduce((sum, { loss }) => sum + loss, 0);
+    if (barrel && (cost > 0 || blow.dims)) return [];
+    const after = run(b, blow.command).battle;
+    const all = b.units.reduce((sum, { id, hp, side }) => sum + (side === 'foe' ? hp - (unitById(after, id)?.hp ?? 0) : 0), 0);
+    return [{ blow: { ...blow, harm: cost > 0, near: true } as const, cost, all, far: far(place) }];
+  });
+  const [best] = found.sort((one, two) => one.cost - two.cost || Number(one.blow.spoils) - Number(two.blow.spoils) || Number(two.blow.kills) - Number(one.blow.kills) || Number(one.blow.dims) - Number(two.blow.dims) || two.blow.loss - one.blow.loss || two.all - one.all || one.far - two.far);
+  return best?.blow ?? null;
 };
 const landing = (b: Battle, unit: Unit, attack: AttackId, foe: Unit, place: Cell): Blow => {
   const command = { do: 'attack', id: unit.id, attack, at: { x: place.x, y: place.y } } as const;
@@ -96,9 +120,9 @@ const landing = (b: Battle, unit: Unit, attack: AttackId, foe: Unit, place: Cell
 
 /** How soon one takes it: a kill for nothing, a kill that spends a use, what else costs nothing, and only then what else spends a use. */
 const rank = ({ kills, free }: { kills: boolean; free: boolean }): number => (kills ? 0 : 2) + (free ? 0 : 1);
-/** All that hurts it from here, the best first. What spoils something comes after what does not, and what hurts friends last. A lamp is worth less than a kill: that may be what saves somebody. */
+/** All that hurts it from here, the best first. What spoils something comes after what does not, and what hurts friends last. A lamp is worth less than a kill: that may be what saves somebody. What is aimed beside it and costs us something only comes from whoever has chosen it. */
 const strikes = (b: Battle, unit: Unit, foe: Unit) =>
-  blows(unit).flatMap((attack) => strike(b, unit, attack, foe) ?? []).filter(({ loss }) => loss > 0)
+  blows(unit).flatMap((attack) => strike(b, unit, attack, foe) ?? []).filter(({ loss, near, harm, spoils }) => loss > 0 && !(near && (harm || spoils)))
     .sort((one, two) => Number(one.harm) - Number(two.harm) || Number(one.spoils) - Number(two.spoils) || Number(two.kills) - Number(one.kills) || Number(one.dims) - Number(two.dims) || rank(one) - rank(two) || two.loss - one.loss);
 
 /**
@@ -148,6 +172,17 @@ export const throughBrine = (b: Battle, unit: Unit, attack: AttackId): Map<numbe
     for (const [id, dark] of shocked(b, unit, attack, cell)) if (unitById(b, id)?.side === 'foe' && !cells.some((one) => unitAt(b, one)?.id === id)) found.set(id, dark && found.get(id) !== false);
   }
   return found;
+};
+
+/** The creatures that this attack only gets to from a cell beside them. */
+export const caughtBeside = (b: Battle, unit: Unit, attack: AttackId): Set<number> =>
+  new Set(b.units.flatMap((foe) => (foe.side === 'foe' && strike(b, unit, attack, foe)?.near ? [foe.id] : [])));
+
+/** Why a blow that is meant for this creature is aimed beside it. Nothing if it is not. */
+export const besideText = (b: Battle, { id, attack, at }: Strike, foe: Unit | undefined): string => {
+  if (!foe || cellsOf(foe).some((cell) => same(cell, at))) return '';
+  if (b.props.some((prop) => prop.kind === 'barrel' && same(prop, at))) return t('The blast spreads around it.');
+  return attackOf(unitById(b, id)!, attack).fire ? t('The fire spreads around it.') : '';
 };
 
 /** The free attack that was passed over for this one because it would hurt friends as well: without a word it would look like a mistake. */
