@@ -118,7 +118,7 @@ export const PL = {
   '{who} can begin, but will get hurt.': '{who} może zacząć, ale też oberwie.',
   '{who} can prevent it.': '{who} może temu zapobiec.',
   '{who} can prevent it, but will get hurt.': '{who} może temu zapobiec, ale też oberwie.',
-  '{who} can prevent it, and get out of harm too.': '{who} może temu zapobiec, i sobie też pomoże.',
+  '{who} can prevent it, and get out of harm too.': '{who} może temu zapobiec i pomóc też sobie.',
   '{who} can prevent it, but somebody will fall.': '{who} może temu zapobiec, ale ktoś padnie.',
   '{who} will fall if nothing is done, but can still get out of it.': '{who} padnie, jeśli nic nie zrobicie, ale może się jeszcze uratować.',
   '{who} will fall if nothing is done, but can still get out of it. Somebody else will fall then.': '{who} padnie, jeśli nic nie zrobicie, ale może się jeszcze uratować. Padnie wtedy ktoś inny.',
