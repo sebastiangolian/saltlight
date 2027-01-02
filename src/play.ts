@@ -317,7 +317,7 @@ export class Play {
   /** Who was forgotten when the turn was about to end. */
   private left: readonly Unit[] = [];
   /** What the light bulb has said about this board, and whether there is a second step to it that comes next. */
-  private asked: { battle: Battle; next: boolean } | null = null;
+  private asked: { battle: Battle; card: object; next: boolean } | null = null;
   /** Somebody is thinking about what could be done. */
   private thought: { steps: ReturnType<typeof leading>; since: number; told: boolean } | null = null;
   /** The orders that are being shown. The first of them waits for a yes. */
@@ -969,7 +969,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     if (this.thought?.told) hint = { title: '', text: t('Let us think…') };
     if (this.tip !== null && hint?.text === this.tip) this.tipping = true;
     this.behold(hint?.text ?? '');
-    return { battle, lit: this.burning ?? goalLamps(battle).filter(({ lit }) => lit).length, fades: goalLamps(battle).filter(({ id, lit }) => lit && this.fades.has(id)).length, harm: this.harmed || null, spares: this.costs.spares, fatal: this.fatal, vain: this.vain, snuffs: this.snuffs, dare: this.dare, risk, par: this.options.par, selected: unit, attack: this.attack, hint, idea: this.thought ? 'thinks' : !this.asks ? null : this.lesson === t(IDEA.text) ? 'new' : this.asked?.battle === battle && this.asked.next ? 'more' : 'waits', confirm, more: this.busy || this.over || !(this.subject || this.keg) || (this.looked !== null && (this.more || this.fresh === this.looked)) ? null : this.unknown ? 'new' : 'known', behind: this.behind ? 'it' : this.besideNow?.to ? 'beside' : null, busy: this.busy || this.over, locked: this.over || (this.busy && this.theirs), canUndo: this.undos.length > 0, rewinds: this.rewinds, canRewind: this.battle !== this.turns[0], falls: this.falls, fells: this.fells, struck: this.struckNow, feelings: this.feelings(), done: this.done, sideways: this.stage.sideways };
+    return { battle, lit: this.burning ?? goalLamps(battle).filter(({ lit }) => lit).length, fades: goalLamps(battle).filter(({ id, lit }) => lit && this.fades.has(id)).length, harm: this.harmed || null, spares: this.costs.spares, fatal: this.fatal, vain: this.vain, snuffs: this.snuffs, dare: this.dare, risk, par: this.options.par, selected: unit, attack: this.attack, hint, idea: this.thought ? 'thinks' : !this.asks ? null : this.lesson === t(IDEA.text) ? 'new' : this.deeper ? 'more' : 'waits', confirm, more: this.busy || this.over || !(this.subject || this.keg) || (this.looked !== null && (this.more || this.fresh === this.looked)) ? null : this.unknown ? 'new' : 'known', behind: this.behind ? 'it' : this.besideNow?.to ? 'beside' : null, busy: this.busy || this.over, locked: this.over || (this.busy && this.theirs), canUndo: this.undos.length > 0, rewinds: this.rewinds, canRewind: this.battle !== this.turns[0], falls: this.falls, fells: this.fells, struck: this.struckNow, feelings: this.feelings(), done: this.done, sideways: this.stage.sideways };
   }
 
   /** Keeps count of how long every text has been on the panel. */
@@ -1251,12 +1251,19 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     return this.pending !== null && this.pending === this.does[0];
   }
 
+  /** The first step is on the panel, and there is a second one to it. */
+  private get deeper(): boolean {
+    const { asked } = this;
+    return !!asked?.next && asked.battle === this.battle && asked.card === this.read;
+  }
+
   /** What matters most on this board. A good order is thought about in small pieces, so that the picture never stops, and the hint is made from it. */
   ask(): void {
     if (this.thought || this.waits(() => this.ask())) return;
     if (!this.asks) return;
     this.options.sound('tap');
     this.cursor = null;
+    const { deeper } = this;
     this.settle();
     // Whoever has found the button does not need to be told about it.
     if (!this.options.learned.includes(IDEA.id)) this.options.learned.push(IDEA.id);
@@ -1264,7 +1271,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     const kept = this.battle.shown?.idea;
     // One that an update of the rules has made impossible is thought about again.
     if (kept && this.possible(kept.does)) {
-      this.advise(kept);
+      this.advise(kept, deeper);
       return;
     }
     this.thought = { steps: leading(this.battle, this.options.shows?.heeds, this.battle.shown?.told), since: performance.now(), told: false };
@@ -1317,15 +1324,15 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
   }
 
   /** What matters, in one sentence, and the two whom it is about in lamp light. Whoever asks again about the same board hears what kind of help it is, and then the first once more. */
-  private advise(idea: Lead): void {
+  private advise(idea: Lead, deeper = false): void {
     this.settle();
     const hint = hintFor(this.battle, idea, this.options.shows?.haven);
     const how = howOf(this.battle, idea.does, hint);
-    const second = this.asked?.battle === this.battle && this.asked.next && how !== null;
-    this.asked = { battle: this.battle, next: !second && how !== null };
+    const second = deeper && how !== null;
     const { text: words, lit, foe } = second ? { foe: hint.foe, ...how } : hint;
     const text = !second && hint.spare ? words.replace(hint.spare, `<span class="spare">${hint.spare}</span>`) : words;
     this.read = { title: '', text, lit, ...(foe ? { picture: portrait(foe) } : {}), moves: this.options.shows?.moves === true && this.unveiled !== 'gone' };
+    this.asked = { battle: this.battle, card: this.read, next: !second && how !== null };
     this.refresh();
   }
 
@@ -1418,7 +1425,8 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
 
   /** Whoever was forgotten, but not every time: a person may be left alone on purpose. */
   private overlooked(): readonly Unit[] {
-    return this.options.riddle || this.battle.turn - this.warned < REMIND ? [] : forgotten(this.battle);
+    // Nor where the light bulb has just said of this board that the turn can end.
+    return this.options.riddle || this.battle.turn - this.warned < REMIND || this.battle.shown?.idea?.does[0]?.do === 'end' ? [] : forgotten(this.battle);
   }
 
   /** An explanation is on the screen, and nothing else is being done or read. */
@@ -1691,7 +1699,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
 
   /** A question or a warning is waiting for its answer, and it has only just appeared. */
   private get hasty(): boolean {
-    return this.pending !== null && performance.now() - this.posed.at < TWICE && (this.showing || this.pending.do === 'end' || this.loses(this.pending) || this.unknown);
+    return this.pending !== null && performance.now() - this.posed.at < TWICE && (this.showing || this.pending.do === 'end' || this.loses(this.pending) || this.unknown || this.proposed !== undefined);
   }
 
   /** What is being aimed at is of a kind that nobody has read about. Two quick taps on it may be a wish to know, and a blow cannot be taken back. */
@@ -1710,6 +1718,11 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
   private get keg(): Prop | undefined {
     const { pending } = this;
     return pending?.do === 'attack' && !this.showing ? this.battle.props.find((prop) => prop.kind === 'barrel' && same(prop, pending.at)) : undefined;
+  }
+
+  /** The barrel that a blow is aimed at which nobody has chosen: the game has proposed it for a tap, and whoever taps a barrel may only want to read about it. */
+  private get proposed(): Prop | undefined {
+    return this.lent ? this.keg : undefined;
   }
 
   /** All there is to know about the creature or the barrel that the panel is about, in reach or not. What was being aimed is put away, an attack that was chosen stays in hand: a tap on the creature aims it again. */
@@ -1827,6 +1840,15 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       this.refresh();
       return;
     }
+    const { proposed } = this;
+    if (proposed) {
+      // Only that barrel once more is a yes. A tap anywhere else, also on the way there, is about something else.
+      if (cell && same(cell, proposed)) {
+        this.again();
+        return;
+      }
+      this.settle();
+    }
     const friend = this.pending?.do === 'attack' || (this.attack && !this.pending) ? this.meansFriend(cell && unit ? this.command(unit, this.pending?.do === 'attack' ? this.pending.attack : this.attack!, cell, under) : null, cell) : null;
     if (friend) {
       this.select(friend.id);
@@ -1871,6 +1893,12 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       // The second tap in the same direction confirms.
       const again = this.pending.do === 'attack' ? this.command(unit, this.pending.attack, cell, under) : (this.pending.do === 'kindle' && battle.props.some((prop) => prop.id === (this.pending as { lamp: number }).lamp && same(prop, cell))) || (this.pending.do === 'pump' && battle.props.some((prop) => prop.kind === 'pump' && same(prop, cell))) || (this.pending.do === 'move' && same(this.pending.to, cell)) ? this.pending : null;
       if (again && this.alike(again, this.pending)) {
+        // On the way to a creature for which the game has chosen the attack one can walk, and that can be undone.
+        if (this.lent && !unitAt(battle, cell) && !this.sameFoe(this.pending, cell, under) && allowed(battle, { do: 'move', id: unit.id, to: cell })) {
+          this.settle();
+          this.stroll({ do: 'move', id: unit.id, to: cell });
+          return;
+        }
         // The first tap on the board is a look at it, here as with every other attack.
         if (this.pending === this.unaimed) {
           this.unaimed = null;
@@ -1889,7 +1917,10 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       this.pending = null;
       this.attack = null;
       if (asked) {
-        this.refresh();
+        // Of two whom the question names, the one who is tapped is the one to go on with.
+        const named = unitAt(battle, cell) ?? under;
+        if (named && this.left.some(({ id }) => id === named.id)) this.select(named.id);
+        else this.refresh();
         return;
       }
     } else if (this.attack && unit) {
@@ -2431,7 +2462,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     // Caps Lock and Shift change nothing.
     if (key.toLowerCase() === 'u' || key === 'Backspace') this.undo();
     // Once more for the whole order, where it can be had.
-    if (key.toLowerCase() === 'h') typeof this.read === 'object' && this.read?.moves && !this.asked?.next ? this.unveil() : this.ask();
+    if (key.toLowerCase() === 'h') typeof this.read === 'object' && this.read?.moves && !this.deeper ? this.unveil() : this.ask();
     if (key.toLowerCase() === 'i') this.tell();
     if (key === 'Escape') {
       if (this.thought || this.pending || this.attack || this.asking || this.read || this.looked !== null) this.cancel();

@@ -323,11 +323,11 @@ export const furyNews = (b: Battle, before: Battle | undefined): string | null =
 
 /**
  * Those who have neither walked nor struck while others were busy, if they could do some good without using anything up and without
- * anybody paying for it. Whoever keeps a ring shut or waits at the way out is not forgotten.
+ * anybody paying for it. Whoever keeps a ring shut or waits at the way out is not forgotten, and nobody is where the end of the turn wins.
  */
 export const forgotten = (b: Battle): Unit[] => {
   const crew = b.units.filter(({ side }) => side === 'crew');
-  if (!crew.some(({ acted }) => acted)) return [];
+  if (!crew.some(({ acted }) => acted) || run(b, { do: 'end' }).battle.result === 'won') return [];
   return crew.filter((one) => !one.moved && !one.acted && !b.marks.some((mark) => same(mark, one)) && terrain(b, one) !== 'exit' && isUseful(b, one));
 };
 /** There is something for this person to do. */
@@ -340,6 +340,9 @@ const isUseful = (b: Battle, one: Unit): boolean => {
   };
   const usual = left(b);
   const fine = (now: Battle): boolean => health(now, 'crew') >= health(b, 'crew') && left(now) >= usual;
+  /** What these creatures have left then. Nobody needs to strike one that will be gone by itself. */
+  const theirs = (now: Battle): number => (now.result === 'playing' ? nightfall(now).battle : now).units.reduce((sum, { id, hp }) => sum + (b.units.some((unit) => unit.side === 'foe' && unit.id === id) ? hp : 0), 0);
+  const quiet = theirs(b);
   const good = (there: Battle): boolean => {
     if (there.crates > b.crates && fine(there)) return true;
     const unit = there.units.find(({ id }) => id === one.id);
@@ -348,7 +351,7 @@ const isUseful = (b: Battle, one: Unit): boolean => {
     if (lampsBy(there, unit).some((lamp) => lamps.includes(lamp) && fine(run(there, { do: 'kindle', id: unit.id, lamp: lamp.id }).battle))) return true;
     return unit.attacks.filter((id) => attackOf(unit, id).damage > 0 && attackOf(unit, id).charges === undefined).some((attack) => targets(there, unit, attack).some(({ x, y }) => {
       const { battle } = run(there, { do: 'attack', id: unit.id, attack, at: { x, y } });
-      return health(battle, 'foe') < health(there, 'foe') && fine(battle);
+      return health(battle, 'foe') < health(there, 'foe') && fine(battle) && theirs(battle) < quiet;
     }));
   };
   const places = reachable(b, one).filter(({ path }) => path.length > 0).map(({ x, y }) => run(b, { do: 'move', id: one.id, to: { x, y } }).battle);

@@ -6,7 +6,7 @@ const slow = { timeout: 60_000 };
 const { crew: { mara, rook } } = veteran();
 /** The first two missions are won, and the third is next. On Calm, where the whole order can be had. */
 const third = (rest: Parameters<typeof veteran>[0] = {}) => veteran({ difficulty: 'calm', stars: { landfall: 3, road: 2 }, crew: { mara: mara!, rook: rook! }, met: ['shuck', 'wheeze', 'drudge'], ...rest });
-const bulb = (page: Page) => page.getByRole('button', { name: 'Hint: what matters most now' });
+const bulb = (page: Page) => page.getByRole('button', { name: /^(Hint: what matters most now|How\? Once more: what kind of help)$/ });
 const unveil = (page: Page) => page.getByRole('button', { name: 'Show the move' });
 /** The hint, and then the whole order. */
 const ask = async (page: Page): Promise<void> => {
@@ -287,6 +287,8 @@ test('it leads the eye: one sentence, two rings of light, and no yes', async ({ 
   expect(await rings()).toBe(2);
   // Once more about the same board: what kind of help it is, with the button saying so before. And then the first again.
   await expect(bulb(page)).toHaveText('How?');
+  // Whoever steers by voice says the word that they see.
+  await expect(bulb(page)).toHaveAccessibleName(/^How\?/);
   const box = (await bulb(page).boundingBox())!;
   expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
   await page.keyboard.press('h');

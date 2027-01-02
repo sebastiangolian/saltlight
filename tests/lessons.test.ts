@@ -459,6 +459,22 @@ describe('somebody who was forgotten', () => {
     expect(names(out)).toEqual([]);
   });
 
+  it('is nobody where the end of the turn wins the mission', () => {
+    const last = { ...waiting(['.s...', '.....', 'M...R']), goal: { kind: 'survive', turns: 1 } as const };
+    expect(run(last, { do: 'end' }).battle.result).toBe('won');
+    expect(names(last)).toEqual([]);
+    expect(names({ ...last, goal: { kind: 'survive', turns: 2 } })).toEqual(['mara']);
+  });
+
+  it('is nobody where all that is in reach will be gone by the end of the turn anyway', () => {
+    const b = waiting(['.s...', '.....', 'M...R']);
+    b.fire[1] = 2;
+    find(b, 'shuck').hp = 1;
+    expect(names(b)).toEqual([]);
+    find(b, 'shuck').hp = 3;
+    expect(names(b)).toEqual(['mara']);
+  });
+
   it('is not somebody who would pay for it', () => {
     const map = ['#s###', '#.#..', '#M#.R'];
     expect(names(waiting(map))).toEqual(['mara']);
