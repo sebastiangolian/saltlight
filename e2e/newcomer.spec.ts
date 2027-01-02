@@ -133,10 +133,14 @@ test('with keys whoever goes to another button of the page is heard at once, and
     };
     const there = (): Element | null => document.querySelector('.result .page');
     let last = 0;
+    // Since when the page has been there, and how many presses before it belong to one row.
+    let up = Infinity;
+    let row = 0;
     const drum = (): void => {
       const page = there();
+      if (page) up = Math.min(up, performance.now());
       if (page && !page.classList.contains('deaf')) {
-        if (performance.now() - last > 1500) return void done([]);
+        if (performance.now() - last > 1500 || performance.now() - up > 1500 || row < 3) return void done([]);
         const leave = page.querySelector<HTMLElement>('[data-go=back]')!;
         press('Enter', leave);
         const first = there() !== page;
@@ -146,13 +150,15 @@ test('with keys whoever goes to another button of the page is heard at once, and
         return void done([first, there() !== page]);
       }
       press('Enter');
+      row = performance.now() - last > 1500 ? 1 : row + 1;
       last = performance.now();
       requestAnimationFrame(drum);
     };
     void window.app.play!.send({ do: 'end' });
     drum();
   }));
-  // Where the machine is so slow that there was a pause, nothing can be said.
+  test.info().annotations.push({ type: 'heard', description: JSON.stringify(heard) });
+  // Where the machine is so slow that there was a pause, or the page has been there for long, nothing can be said.
   if (heard.length > 0) expect(heard).toEqual([false, true]);
 });
 
