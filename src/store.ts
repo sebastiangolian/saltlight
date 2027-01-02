@@ -89,11 +89,17 @@ const readShown = (value: unknown): Battle['shown'] | null => {
   if (!isRecord(value) || !count(value.turn)) return null;
   const { turn, idea } = value;
   const move = (['here', 'gone'] as const).find((one) => one === value.move);
-  const shown = { turn, ...(move ? { move } : {}) };
+  const told = (Array.isArray(value.told) ? value.told.slice(0, 20) : []).flatMap((one) => {
+    if (!isRecord(one)) return [];
+    const { id, x, y, hp, left } = one;
+    return [id, x, y, hp, left].every((n) => isCount(n, 1_000_000)) ? [{ id, x, y, hp, left } as { id: number; x: number; y: number; hp: number; left: number }] : [];
+  });
+  const shown = { turn, ...(move ? { move } : {}), ...(told.length > 0 ? { told } : {}) };
   if (idea === undefined) return shown;
   if (!isRecord(idea) || !isCount(idea.id, 1_000_000) || !Array.isArray(idea.does) || idea.does.length === 0) return null;
   const does = idea.does.flatMap((one) => readCommand(one) ?? []);
-  return does.length === idea.does.length ? { ...shown, idea: { id: idea.id, does } } : null;
+  const others = Array.isArray(idea.with) ? idea.with.filter((id): id is number => isCount(id, 1_000_000)).slice(0, 8) : [];
+  return does.length === idea.does.length ? { ...shown, idea: { id: idea.id, does, ...(others.length > 0 ? { with: others } : {}) } } : null;
 };
 
 /** The board has to make sense. What the rules do not need can be missing or damaged: a battle must not stop over it. */

@@ -425,49 +425,54 @@ describe('somebody who was forgotten', () => {
     return b;
   };
 
+  const names = (b: Battle): string[] => forgotten(b).map(({ kind }) => kind);
+
   it('has done nothing while the others were busy, and could hit something', () => {
-    expect(forgotten(waiting(['.s...', '.....', 'M...R']))?.kind).toBe('mara');
+    expect(names(waiting(['.s...', '.....', 'M...R']))).toEqual(['mara']);
     // Everybody has done something, or nobody has.
     const b = waiting(['.s...', '.....', 'M...R']);
     find(b, 'mara').moved = true;
-    expect(forgotten(b)).toBeNull();
-    expect(forgotten(scene(['.s...', '.....', 'M...R']))).toBeNull();
-    // Two who wait are a plan, not a slip.
-    expect(forgotten(waiting(['.s...', '.....', 'MJ..R']))).toBeNull();
+    expect(names(b)).toEqual([]);
+    expect(names(scene(['.s...', '.....', 'M...R']))).toEqual([]);
+    // Of two who wait both are named, and of two of whom only one can do some good only that one.
+    expect(names(waiting(['.s...', '.....', 'MJ..R']))).toEqual(['mara', 'juno']);
+    const far = waiting(['.s...', '.....', 'MJ..R']);
+    find(far, 'juno').attacks = [];
+    expect(names(far)).toEqual(['mara']);
   });
 
   it('is not somebody with nothing to do, in good hands or in a good place', () => {
     // Nothing within reach.
-    expect(forgotten(waiting(['......s', '.......', '.......', '.......', '.......', '.......', '.......', 'MR.....']))).toBeNull();
+    expect(names(waiting(['......s', '.......', '.......', '.......', '.......', '.......', '.......', 'MR.....']))).toEqual([]);
     // Held, which counts as having walked.
     const held = waiting(['.s...', '.....', 'M...R']);
     Object.assign(find(held, 'mara'), { held: [find(held, 'shuck').id], moved: true });
-    expect(forgotten(held)).toBeNull();
+    expect(names(held)).toEqual([]);
     // On a ring that stays shut only for as long as somebody stands there.
     const ring = waiting(['.s...', '.....', 'M...R']);
     ring.marks = [{ x: 0, y: 2, foe: 'shuck' }];
-    expect(forgotten(ring)).toBeNull();
+    expect(names(ring)).toEqual([]);
     // At the way out.
     const out = waiting(['.....', '..s..', 'M...R']);
-    expect(forgotten(out)?.kind).toBe('mara');
+    expect(names(out)).toEqual(['mara']);
     out.terrain[10] = 'exit';
-    expect(forgotten(out)).toBeNull();
+    expect(names(out)).toEqual([]);
   });
 
   it('is not somebody who would pay for it', () => {
     const map = ['#s###', '#.#..', '#M#.R'];
-    expect(forgotten(waiting(map))?.kind).toBe('mara');
+    expect(names(waiting(map))).toEqual(['mara']);
     const b = waiting(map);
     // She is safe where she is, and in the red cell as soon as she is near enough.
     find(b, 'shuck').hp = find(b, 'shuck').maxHp = 9;
     declare(b, 'shuck', 'pinch', { dir: 2 });
     find(b, 'mara').attacks = ['anchor'];
     find(b, 'mara').mods = { anchor: { push: 0 } };
-    expect(forgotten(b)).toBeNull();
+    expect(names(b)).toEqual([]);
   });
 
   it('is also somebody who could open a chest', () => {
-    expect(forgotten(waiting(['.$...', '.....', 'M...R']))?.kind).toBe('mara');
+    expect(names(waiting(['.$...', '.....', 'M...R']))).toEqual(['mara']);
   });
 });
 

@@ -39,7 +39,7 @@ they showed: red, hatched cells will be hit, and the number above a person is th
 - **Purple rings** show where something comes up. Stand there to keep it down, for 1 health.
 - **Yellow arrows** show where somebody will be thrown or dragged, by you or by the creatures.
 - Moves can be undone. One whole turn in a mission can be taken back. After a defeat one can choose which of the last five, also when the page was closed in between.
-- **Not sure what to do?** The light bulb says in one sentence what matters most on the board now and who can do something about it, and lights up the two. Which move it is, you find yourself. Ask as often as the board changes. On Calm a button beside it shows the whole move, once a turn, and nothing happens without your yes. Not on Grim, and not in the watches and riddles.
+- **Not sure what to do?** The light bulb says in one sentence what matters most on the board now and who can do something about it, and lights up the two. Which move it is, you find yourself. Ask again about the same board, and it says what kind of help that is: to push a creature away, to stand in between, to strike from afar. On Calm a button beside it shows the whole move, once a turn, and nothing happens without your yes. Not on Grim, and not in the watches and riddles.
 - **How dark the night is** (Calm, Steady, Grim) can be changed in the settings at any time. Stars won on Grim shine cold. From the ninth mission on, Steady has boards of its own: tougher creatures, some that wait in other places or come sooner, great ones that strike once more in their second half, and in The Cisterns a narrower way up.
 
 Three chapters with twenty-three missions and seven side missions, five people and a boy, five bosses, 33 upgrades and three difficulties. After
@@ -69,7 +69,7 @@ TypeScript and [Three.js](https://threejs.org/), without a game engine, download
 | `src/audio` | Synthesiser: effects and music that writes itself |
 | `src/ui` | Display, pages and icons in HTML and CSS, the charts and the films in SVG |
 | `src/play.ts` | Turns taps into commands, and events into animations |
-| `src/game/thinker.ts` | Finds a good order. The light bulb asks it, and so do the players of the tests. `src/lead.ts` takes another good order where the best one would pass over somebody in danger, `src/hint.ts` makes a hint of it that gives neither the attack nor the cell away, `src/idea.ts` says all of it, for Calm |
+| `src/game/thinker.ts` | Finds a good order. The light bulb asks it, and so do the players of the tests. `src/lead.ts` takes another good order where the best one would pass over somebody in danger, `src/hint.ts` makes a hint of it that gives neither the attack nor the cell away, `src/how.ts` its second step, `src/idea.ts` says all of it, for Calm |
 | `src/game/sense.ts` | What counts only for the light bulb, so that no move it shows is wasted or leads away from the goal |
 | `src/game/bold.ts` | What a dare changes for the light bulb, and when a dare is out of reach |
 | `src/reel.ts` | The last blow of a won battle once more, slowly and from close by. `src/game/moment.ts` picks it |

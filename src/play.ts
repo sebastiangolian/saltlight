@@ -17,14 +17,15 @@ import { helpsOn, helpsThere, type Help } from './game/helps';
 import { CREW, FOES, WARDS, type CrewKind, type FoeKind, type WardKind } from './game/kinds';
 import { missionById, type Feeling } from './game/missions';
 import type { Idea, Heeds } from './game/thinker';
-import { hintOf, type Haven, type Spot } from './hint';
+import { telling, type Haven, type Spot } from './hint';
+import { howOf } from './how';
 import { fate, saying, striking } from './idea';
-import { leading } from './lead';
+import { hintFor, leading, type Lead } from './lead';
 import { momentOf } from './game/moment';
 import type { Battle, Command, Event, Prop, Unit } from './game/state';
 import { fallsIn } from './game/falls';
 import type { Marks, Pushed } from './render/board';
-import { bestPlace, bestStrike, emptyText, harmText, insteadText, isBarred, missed, noRoom, noWay, sparedText, spoiling, throughBrine, why, whyNot, wouldKill, wouldKillText } from './reach';
+import { bestBlast, bestPlace, bestStrike, emptyText, harmText, insteadText, isBarred, missed, noRoom, noWay, sparedText, spoiling, throughBrine, why, whyNot, wouldKill, wouldKillText } from './reach';
 import { Reel } from './reel';
 import { portrait } from './render/portraits';
 import type { Stage } from './render/stage';
@@ -313,6 +314,10 @@ export class Play {
   private blows = false;
   /** The turn in which it was last said that somebody has done nothing. */
   private warned = -Infinity;
+  /** Who was forgotten when the turn was about to end. */
+  private left: readonly Unit[] = [];
+  /** What the light bulb has said about this board, and whether there is a second step to it that comes next. */
+  private asked: { battle: Battle; next: boolean } | null = null;
   /** Somebody is thinking about what could be done. */
   private thought: { steps: ReturnType<typeof leading>; since: number; told: boolean } | null = null;
   /** The orders that are being shown. The first of them waits for a yes. */
@@ -964,7 +969,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     if (this.thought?.told) hint = { title: '', text: t('Let us think…') };
     if (this.tip !== null && hint?.text === this.tip) this.tipping = true;
     this.behold(hint?.text ?? '');
-    return { battle, lit: this.burning ?? goalLamps(battle).filter(({ lit }) => lit).length, fades: goalLamps(battle).filter(({ id, lit }) => lit && this.fades.has(id)).length, harm: this.harmed || null, spares: this.costs.spares, fatal: this.fatal, vain: this.vain, snuffs: this.snuffs, dare: this.dare, risk, par: this.options.par, selected: unit, attack: this.attack, hint, idea: this.thought ? 'thinks' : !this.asks ? null : this.lesson === t(IDEA.text) ? 'new' : 'waits', confirm, more: this.busy || this.over || !this.subject || (this.looked !== null && (this.more || this.fresh === this.looked)) ? null : this.unknown ? 'new' : 'known', behind: this.behind ? 'it' : this.besideNow?.to ? 'beside' : null, busy: this.busy || this.over, locked: this.over || (this.busy && this.theirs), canUndo: this.undos.length > 0, rewinds: this.rewinds, canRewind: this.battle !== this.turns[0], falls: this.falls, fells: this.fells, struck: this.struckNow, feelings: this.feelings(), done: this.done, sideways: this.stage.sideways };
+    return { battle, lit: this.burning ?? goalLamps(battle).filter(({ lit }) => lit).length, fades: goalLamps(battle).filter(({ id, lit }) => lit && this.fades.has(id)).length, harm: this.harmed || null, spares: this.costs.spares, fatal: this.fatal, vain: this.vain, snuffs: this.snuffs, dare: this.dare, risk, par: this.options.par, selected: unit, attack: this.attack, hint, idea: this.thought ? 'thinks' : !this.asks ? null : this.lesson === t(IDEA.text) ? 'new' : this.asked?.battle === battle && this.asked.next ? 'more' : 'waits', confirm, more: this.busy || this.over || !(this.subject || this.keg) || (this.looked !== null && (this.more || this.fresh === this.looked)) ? null : this.unknown ? 'new' : 'known', behind: this.behind ? 'it' : this.besideNow?.to ? 'beside' : null, busy: this.busy || this.over, locked: this.over || (this.busy && this.theirs), canUndo: this.undos.length > 0, rewinds: this.rewinds, canRewind: this.battle !== this.turns[0], falls: this.falls, fells: this.fells, struck: this.struckNow, feelings: this.feelings(), done: this.done, sideways: this.stage.sideways };
   }
 
   /** Keeps count of how long every text has been on the panel. */
@@ -1143,7 +1148,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       const fall = [done.length > 0 ? t('{names} will fall.', { names: listed(done) }) : '', idle.length > 0 ? t(idle.length > 1 ? '{names} have not struck yet, and will fall.|several' : '{names} has not struck yet, and will fall.', { names: listed(idle) }) : ''].filter(Boolean).join(' ');
       const ward = wardOf(this.battle);
       if (ward && this.forecast.get(ward.id)?.dies) return { title: t('{name} will break.', { name: WARDS[ward.kind].name }), text: t('End the turn anyway? The mission would be lost.') };
-      return { title: falling.length > 0 ? fall : this.loses(command) ? t('That is the end of the dare.') : this.idle || !this.unit ? t('Nobody has done anything yet.') : t('{name} has not done anything yet.', { name: CREW[this.unit.kind as CrewKind].name }), text: t('End the turn anyway?') };
+      return { title: falling.length > 0 ? fall : this.loses(command) ? t('That is the end of the dare.') : this.idle || !this.unit ? t('Nobody has done anything yet.') : this.left.length > 1 ? t('{names} have not done anything yet.', { names: listed(this.left.map(({ kind }) => CREW[kind as CrewKind].name)) }) : t('{name} has not done anything yet.', { name: CREW[this.unit.kind as CrewKind].name }), text: t('End the turn anyway?') };
     }
     if (command.do === 'kindle') return { title: t('Light the lamp?'), text: KINDLED.every((id) => this.options.learned.includes(id)) ? '' : t('Creatures in its light take full damage. Lighting it counts as the strike of this turn.') };
     if (command.do === 'pump') return { title: t('Work the pump?'), text: t('This turn the sea takes no row. It takes the action, and it works once.') };
@@ -1262,7 +1267,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       this.advise(kept);
       return;
     }
-    this.thought = { steps: leading(this.battle, this.options.shows?.heeds), since: performance.now(), told: false };
+    this.thought = { steps: leading(this.battle, this.options.shows?.heeds, this.battle.shown?.told), since: performance.now(), told: false };
     this.ponder();
   }
 
@@ -1289,7 +1294,8 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       const idea = value ?? { id: (this.unit && !(this.unit.moved && this.unit.acted) ? this.unit : this.crew().find(({ moved, acted }) => !moved || !acted) ?? this.crew()[0]!).id, does: [{ do: 'end' } as const] };
       // Kept with the board at once, so that closing the page does not bring another one.
       const move = this.unveiled;
-      this.battle.shown = { turn: this.battle.turn, idea, ...(move ? { move } : {}) };
+      const told = this.battle.shown?.told;
+      this.battle.shown = { turn: this.battle.turn, idea, ...(move ? { move } : {}), ...(told ? { told } : {}) };
       this.options.onChange(this.battle, this.rewinds, this.turns, this.undos);
       this.advise(idea);
       return;
@@ -1310,10 +1316,15 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     this.hud.draw(this.state());
   }
 
-  /** What matters, in one sentence, and the two whom it is about in lamp light. */
-  private advise({ does }: Idea): void {
+  /** What matters, in one sentence, and the two whom it is about in lamp light. Whoever asks again about the same board hears what kind of help it is, and then the first once more. */
+  private advise(idea: Lead): void {
     this.settle();
-    const { text, lit, foe } = hintOf(this.battle, does, this.options.shows?.haven);
+    const hint = hintFor(this.battle, idea, this.options.shows?.haven);
+    const how = howOf(this.battle, idea.does, hint);
+    const second = this.asked?.battle === this.battle && this.asked.next && how !== null;
+    this.asked = { battle: this.battle, next: !second && how !== null };
+    const { text: words, lit, foe } = second ? { foe: hint.foe, ...how } : hint;
+    const text = !second && hint.spare ? words.replace(hint.spare, `<span class="spare">${hint.spare}</span>`) : words;
     this.read = { title: '', text, lit, ...(foe ? { picture: portrait(foe) } : {}), moves: this.options.shows?.moves === true && this.unveiled !== 'gone' };
     this.refresh();
   }
@@ -1378,7 +1389,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     this.refresh();
   }
 
-  /** Ends the turn, but asks first when that would cost a life or the dare, or when nobody has done anything, or one person has not: that is a slip of the finger. */
+  /** Ends the turn, but asks first when that would cost a life or the dare, or when nobody has done anything, or somebody has not: that is a slip of the finger. */
   private end(): void {
     if (this.over || this.waits(() => this.end())) return;
     if (this.pending?.do === 'end') {
@@ -1387,7 +1398,8 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     }
     // Worked out again: while an attack is being aimed, the numbers on the board are about that attack.
     const asks = this.idle || this.anybodyFalls() || this.loses({ do: 'end' });
-    const left = asks ? null : this.overlooked();
+    const all = asks ? [] : this.overlooked();
+    const [left] = all;
     if (!asks && !left) {
       void this.send({ do: 'end' });
       return;
@@ -1395,6 +1407,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     this.options.sound('tap');
     this.settle();
     this.pending = { do: 'end' };
+    this.left = all;
     if (left) {
       // Whoever says no has them in hand.
       this.selected = left.id;
@@ -1403,9 +1416,9 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     this.refresh();
   }
 
-  /** Somebody who was forgotten, but not every time: a person may be left alone on purpose. */
-  private overlooked(): Unit | null {
-    return this.options.riddle || this.battle.turn - this.warned < REMIND ? null : forgotten(this.battle);
+  /** Whoever was forgotten, but not every time: a person may be left alone on purpose. */
+  private overlooked(): readonly Unit[] {
+    return this.options.riddle || this.battle.turn - this.warned < REMIND ? [] : forgotten(this.battle);
   }
 
   /** An explanation is on the screen, and nothing else is being done or read. */
@@ -1693,10 +1706,24 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     return found?.side === 'foe' ? found : undefined;
   }
 
-  /** All there is to know about the creature that the panel is about, in reach or not. What was being aimed is put away, an attack that was chosen stays in hand: a tap on the creature aims it again. */
+  /** The barrel that the attack is aimed at. */
+  private get keg(): Prop | undefined {
+    const { pending } = this;
+    return pending?.do === 'attack' && !this.showing ? this.battle.props.find((prop) => prop.kind === 'barrel' && same(prop, pending.at)) : undefined;
+  }
+
+  /** All there is to know about the creature or the barrel that the panel is about, in reach or not. What was being aimed is put away, an attack that was chosen stays in hand: a tap on the creature aims it again. */
   tell(): void {
-    const { subject, behind, attack, lent } = this;
-    if (!subject || this.waits(() => this.tell())) return;
+    const { subject, behind, attack, lent, keg } = this;
+    if (!(subject || keg) || this.waits(() => this.tell())) return;
+    if (!subject) {
+      this.options.sound('tap');
+      this.settle();
+      this.attack = lent ? null : attack;
+      this.read = about(this.battle, keg!, !this.options.unpaid);
+      this.refresh();
+      return;
+    }
     this.options.sound('tap');
     this.settle();
     this.attack = lent ? null : attack;
@@ -1943,11 +1970,18 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       return;
     }
     const lamp = cell ? blockAt(battle, cell) : undefined;
+    const blast = lamp && unit ? bestBlast(battle, unit, lamp) : null;
     if (lamp && unit && allowed(battle, { do: 'kindle', id: unit.id, lamp: lamp.id })) {
       this.pending = { do: 'kindle', id: unit.id, lamp: lamp.id };
       this.options.sound('tap');
     } else if (lamp?.kind === 'pump' && unit && this.pumps(unit)) {
       this.pending = this.pumps(unit);
+      this.options.sound('tap');
+    } else if (blast) {
+      this.attack = blast.attack;
+      this.lent = true;
+      this.counting = false;
+      this.pending = blast;
       this.options.sound('tap');
     } else if (cell) {
       const [here, cross] = [about(battle, cell, !this.options.unpaid), crossed(battle, cell)];
@@ -2048,7 +2082,11 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     if (command.do === 'kindle') this.options.learned.push(...KINDLED.filter((id) => !this.options.learned.includes(id)).slice(0, 1));
     const { battle, events } = run(before, command);
     // What was found was for the board before this order. That an order has been shown counts for the whole turn.
-    if (battle.shown?.move) battle.shown = { turn: battle.shown.turn, move: 'gone' };
+    // Whoever gets hurt where they stand hears it once a turn, as long as nothing about it changes.
+    const { move, told = [], idea } = battle.shown ?? {};
+    const fresh = idea && before.turn === battle.turn ? telling(before, hintFor(before, idea)) : null;
+    const known = before.turn === battle.turn ? [...told, ...(fresh ? [fresh] : [])] : [];
+    if (battle.shown && (move || known.length > 0)) battle.shown = { turn: battle.shown.turn, ...(move ? { move: 'gone' } : {}), ...(known.length > 0 ? { told: known } : {}) };
     else delete battle.shown;
     if (command.do === 'move' || this.options.riddle) this.undos.push(before);
     else this.undos.length = 0;
@@ -2393,7 +2431,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     // Caps Lock and Shift change nothing.
     if (key.toLowerCase() === 'u' || key === 'Backspace') this.undo();
     // Once more for the whole order, where it can be had.
-    if (key.toLowerCase() === 'h') typeof this.read === 'object' && this.read?.moves ? this.unveil() : this.ask();
+    if (key.toLowerCase() === 'h') typeof this.read === 'object' && this.read?.moves && !this.asked?.next ? this.unveil() : this.ask();
     if (key.toLowerCase() === 'i') this.tell();
     if (key === 'Escape') {
       if (this.thought || this.pending || this.attack || this.asking || this.read || this.looked !== null) this.cancel();

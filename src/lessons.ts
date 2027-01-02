@@ -313,14 +313,16 @@ export const furyNews = (b: Battle, before: Battle | undefined): string | null =
 };
 
 /**
- * The one person who has neither walked nor struck while the others were busy, if they could do some good without
- * using anything up and without anybody paying for it. Whoever keeps a ring shut or waits at the way out is not forgotten.
+ * Those who have neither walked nor struck while others were busy, if they could do some good without using anything up and without
+ * anybody paying for it. Whoever keeps a ring shut or waits at the way out is not forgotten.
  */
-export const forgotten = (b: Battle): Unit | null => {
+export const forgotten = (b: Battle): Unit[] => {
   const crew = b.units.filter(({ side }) => side === 'crew');
-  const [one, another] = crew.filter(({ moved, acted }) => !moved && !acted);
-  if (!one || another || !crew.some(({ acted }) => acted)) return null;
-  if (b.marks.some((mark) => same(mark, one)) || terrain(b, one) === 'exit') return null;
+  if (!crew.some(({ acted }) => acted)) return [];
+  return crew.filter((one) => !one.moved && !one.acted && !b.marks.some((mark) => same(mark, one)) && terrain(b, one) !== 'exit' && isUseful(b, one));
+};
+/** There is something for this person to do. */
+const isUseful = (b: Battle, one: Unit): boolean => {
   const health = (now: Battle, side: Unit['side']): number => now.units.reduce((sum, unit) => sum + (unit.side === side ? unit.hp : 0), 0);
   /** What is left of the crew and of what they guard when the creatures have had their turn. */
   const left = (now: Battle): number => {
@@ -341,7 +343,7 @@ export const forgotten = (b: Battle): Unit | null => {
     }));
   };
   const places = reachable(b, one).filter(({ path }) => path.length > 0).map(({ x, y }) => run(b, { do: 'move', id: one.id, to: { x, y } }).battle);
-  return [b, ...places].some(good) ? one : null;
+  return [b, ...places].some(good);
 };
 
 /** Ground that is not like the rest: brine, fire, spikes, or a ring. */

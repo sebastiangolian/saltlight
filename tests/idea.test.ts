@@ -584,7 +584,7 @@ describe('when there is nothing left but to end the turn', () => {
 interface Inside {
   battle: Battle; undos: Battle[]; thought: unknown; does: readonly Command[]; pending: Command | null; posed: { at: number }; log: string[];
   shown: { idea: string | null; hint: { title: string; text: string; moves?: boolean } | null };
-  readonly asks: boolean; marked: { glow?: unknown }; options: { shows: { soon: boolean; moves?: boolean } }; unveil: () => void; undo: () => void; ask: () => void; key: (key: string) => void; restore: (battle: Battle) => void; refresh: () => void;
+  readonly asks: boolean; marked: { glow?: unknown }; options: { shows: { soon: boolean; moves?: boolean } }; unveil: () => void; undo: () => void; ask: () => void; key: (key: string) => void; restore: (battle: Battle) => void; refresh: () => void; settle: () => void;
   confirm: () => Promise<void>; cancel: () => void; explain: () => void; send: (command: Command) => Promise<void>;
 }
 
@@ -607,7 +607,7 @@ const table = (battle: Battle, who: Kind): Inside => {
 const twoSteps = (): Battle => {
   const b = scene(['M....', '.....', '..s..']);
   const { id } = find(b, 'mara');
-  b.shown = { turn: 1, idea: { id, does: [{ do: 'move', id, to: { x: 2, y: 0 } }, { do: 'attack', id, attack: 'hook', at: { x: 2, y: 2 } }] } };
+  b.shown = { turn: 1, idea: { id, does: [{ do: 'move', id, to: { x: 2, y: 1 } }, { do: 'attack', id, attack: 'hook', at: { x: 2, y: 2 } }] } };
   return b;
 };
 
@@ -645,17 +645,48 @@ describe('the light bulb on the panel', () => {
       expect(hint).toMatchObject({ title: '', text: 'Shuck may be knocked into something. Let Mara try.', moves });
       expect(play.marked.glow).toEqual([{ x: 0, y: 0, size: 1 }, { x: 2, y: 2, size: 1 }]);
       expect(play.pending).toBeNull();
-      expect(play.shown.idea).toBe('waits');
+      // There is a second step to it: what kind of help it is. After that comes the first again.
+      expect(play.shown.idea).toBe('more');
       // No yes and no key gets an order out of it on Steady.
+      play.key('h');
+      expect(play.shown.hint).toMatchObject({ title: '', text: 'That creature has to be pushed.', moves });
+      expect(play.shown.idea).toBe('waits');
       play.key(moves ? 'x' : 'h');
-      expect(play.shown.hint).toEqual(hint);
+      if (!moves) expect(play.shown.hint).toEqual(hint);
       play.unveil();
       expect(play.pending !== null).toBe(moves);
       play.cancel();
       expect(play.marked.glow).toBeUndefined();
+      // Also when something was tapped in between.
       play.ask();
-      expect(play.shown.hint).toEqual(hint);
+      if (moves) expect(play.shown.hint).toEqual(hint);
+      else expect(play.shown.hint!.text).toBe('That creature has to be pushed.');
+      play.settle();
+      play.ask();
+      expect(play.shown.hint!.text === hint!.text).toBe(!moves);
     }
+  });
+
+  it('remembers for the rest of the turn who has heard that they stand badly, also in a saved game, and on Calm a third H shows the move', async () => {
+    const b = declare(scene(['.....', '..M..', '..s..', '.....', 'R....']), 'shuck', 'pinch', { dir: 0 });
+    Object.assign(find(b, 'mara'), { acted: true });
+    vi.stubGlobal('window', { setTimeout: () => 0, clearTimeout: () => {} });
+    const play = table(b, 'mara');
+    const { id } = find(b, 'mara');
+    b.shown = { turn: 1, idea: { id, does: [{ do: 'move', id, to: { x: 0, y: 1 } }] } };
+    play.ask();
+    expect(play.shown.hint!.text).toContain('can still walk away');
+    play.key('h');
+    expect(play.pending).toBeNull();
+    play.key('h');
+    expect(play.pending).toMatchObject({ do: 'move' });
+    play.cancel();
+    const other = play.battle.units.find(({ side, acted }) => side === 'crew' && !acted)!;
+    const to = reachable(play.battle, other).find(({ path }) => path.length > 0);
+    await play.send({ do: 'move', id: other.id, to: { x: to!.x, y: to!.y } });
+    expect(play.battle.shown).toEqual({ turn: 1, move: 'gone', told: [{ id, x: 2, y: 1, hp: find(b, 'mara').hp, left: find(b, 'mara').hp - 2 }] });
+    await play.send({ do: 'end' });
+    expect(play.battle.shown?.told).toBeUndefined();
   });
 
   it('does not end the turn when Enter is pressed while somebody is still thinking', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { at } from '../src/game/board';
-import { PL } from '../src/lang/pl';
+import { MANY_PL, PL } from '../src/lang/pl';
 import { TOLD_PL } from '../src/lang/plStory';
 import type { HudState } from '../src/ui/hud';
 import { declare, find, scene } from './helpers';
@@ -50,7 +50,7 @@ describe('the card of somebody who has acted and will lose health', () => {
 describe('Polish lines', () => {
   it('say it as people do', () => {
     expect(PL['+{n} salvage']).toBe('złom +{n}');
-    expect(PL['creatures: {left}, at most {n} more']).toBe('stwory: {left}, przyjdzie do {n}');
+    expect(MANY_PL['creatures: {left}, {n} more on the way'][1]).toBe('stwory: {left}, idą jeszcze {n}');
     expect(Object.values(TOLD_PL).join(' ')).not.toContain('zadaje temu');
   });
 });

@@ -719,6 +719,38 @@ it('a double tap does not say yes to a warning about the dare, but to an attack 
   expect(play.log).toEqual(['attack']);
 });
 
+describe('a tap on a barrel', () => {
+  const beside = (map: string[]): Inside => {
+    const play = table(scene(map), 'rook');
+    play.options.met.push('shuck');
+    return play;
+  };
+
+  it('proposes the blow that sets it off, as a tap on a creature does, and tells about the barrel where one asks', () => {
+    const play = beside(['.s...', '.o...', '.....', '.....', '.R...']);
+    play.point({ x: 1, y: 1 }, null);
+    expect(play.pending).toMatchObject({ do: 'attack', attack: 'rivet' });
+    expect(play.shown.hint!.text).toContain('Shuck');
+    expect(play.shown.more).toBe('known');
+    play.tell();
+    expect(play.pending).toBeNull();
+    expect(play.shown.hint!.title).toBe('Barrel.');
+    play.point({ x: 1, y: 1 }, null);
+    read(play);
+    play.point({ x: 1, y: 1 }, null);
+    expect(play.log).toEqual(['attack']);
+  });
+
+  it('only tells about it where the blow would do no good, or cost one of us', () => {
+    for (const map of [['.....', '.o...', '.....', '.....', '.R..s'], ['.s...', '.o...', '.R...'], ['.s...', '.oM..', '.....', '.....', '.R...']]) {
+      const play = beside(map);
+      play.point({ x: 1, y: 1 }, null);
+      expect(play.pending).toBeNull();
+      expect(play.shown.hint!.title).toBe('Barrel.');
+    }
+  });
+});
+
 describe('the end of a turn', () => {
   /** Rook has had his turn, Mara has not, and there is something for her to hit. */
   const ending = (turn = 1, riddle = false) => {
@@ -738,6 +770,18 @@ describe('the end of a turn', () => {
     play.end();
     play.key('Enter');
     expect(play.log).toEqual([]);
+    read(play);
+    play.end();
+    expect(play.log).toEqual(['end']);
+  });
+
+  it('asks as well when two were forgotten, and names both', () => {
+    const b = scene(['.s...', '.....', 'MJ..R']);
+    Object.assign(find(b, 'rook'), { moved: true, acted: true });
+    const play = table(b, 'rook') as Inside & { end: () => void };
+    play.end();
+    expect(play.log).toEqual([]);
+    expect(play.shown.hint!.title).toBe('Mara and Juno have not done anything yet.');
     read(play);
     play.end();
     expect(play.log).toEqual(['end']);

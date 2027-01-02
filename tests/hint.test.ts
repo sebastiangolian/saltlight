@@ -1,16 +1,19 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { walk, type Cell } from '../src/core/grid';
 import { Random } from '../src/core/random';
 import { ATTACKS } from '../src/game/attacks';
-import { nightfall, run } from '../src/game/battle';
+import { dusk, nightfall, run } from '../src/game/battle';
 import { distances, goalLamps, isLit, reachable, terrain, unitById, wardOf } from '../src/game/board';
+import { meaning } from '../src/game/advice';
 import { crewFor } from '../src/game/campaign';
 import { CREW, FOES, WARDS, type CrewKind, type FoeKind } from '../src/game/kinds';
 import { ALL_MISSIONS } from '../src/game/missions';
 import type { Battle, Command, Event, Unit } from '../src/game/state';
 import { atOnce, goodMove } from '../src/game/thinker';
-import { hintOf, isDire, isHelp, plight, type Hint, type HintKind } from '../src/hint';
-import { leading } from '../src/lead';
+import { hintOf, isDire, isHelp, plight, telling, type Hint, type HintKind } from '../src/hint';
+import { howOf } from '../src/how';
+import { hintFor, leading, type Lead } from '../src/lead';
 import { declare, find, scene } from './helpers';
 import { createBattle } from '../src/game/setup';
 import { typical } from './typical';
@@ -33,8 +36,29 @@ const played = (b: Battle, does: readonly Command[]) => {
   return { last, events, now: nightfall(b), then: last.result === 'playing' ? nightfall(last) : quiet };
 };
 
+/** Can these people, in any order, still keep somebody alive, or whole, in this turn? */
+const canSave = (b: Battle, id: number, others: readonly number[]): boolean => {
+  if (b.result !== 'playing') return b.result === 'won';
+  if (hpOf(dusk(b), id) > 0) return true;
+  const orders: { id: number; after: Battle; score: number }[] = [];
+  if (others.length > 0) atOnce(goodMove(b, undefined, (choice) => orders.push(choice)));
+  const best = orders.filter((one) => others.includes(one.id)).sort((one, two) => two.score - one.score);
+  return best.some(({ after }) => after.result === 'won' || (after.result === 'playing' && hpOf(dusk(after), id) > 0)) || (others.length > 1 && best.slice(0, 15).some((one) => canSave(one.after, id, others.filter((other) => other !== one.id))));
+};
+
 /** What is wrong with this hint for this good order, or nothing. Only the rules are asked. */
-const untrue = (b: Battle, does: readonly Command[], { kind, text: whole, who }: Hint): string | null => {
+const untrue = (b: Battle, does: readonly Command[], { kind, text: all1, who }: Hint, others: readonly number[] = []): string | null => {
+  const warned = /^(.+?) will (?:fall|break) this turn\. /.exec(all1);
+  if (warned) {
+    const ours = [...b.units.filter(({ side }) => side === 'crew'), ...[wardOf(b) ?? []].flat()].find((one) => ('side' in one ? nameOf(one) : WARDS[wardOf(b)!.kind].name) === warned[1])!;
+    const { now, then } = played(b, does);
+    if (hpOf(now.battle, ours.id) > 0 || hpOf(then.battle, ours.id) > 0) return 'does not fall this turn';
+    const people = b.units.filter(({ side }) => side === 'crew');
+    let can = false;
+    atOnce(goodMove(b, undefined, ({ id }, night) => { can ||= id >= 0 && night.result !== 'lost' && hpOf(night, ours.id) > 0 && people.every((one) => hpOf(night, one.id) > 0 || hpOf(now.battle, one.id) <= 0); }));
+    if (can) return 'could be saved';
+  }
+  const whole = all1.replace(warned?.[0] ?? '', '');
   const text = whole.replace(/^\w+ stands in a bad place\. (?!There is time)/, '');
   const { last, events, now, then } = played(b, does);
   const [idle, night] = [now.battle, then.battle];
@@ -58,8 +82,8 @@ const untrue = (b: Battle, does: readonly Command[], { kind, text: whole, who }:
     end: () => strike.do === 'end' && (!text.startsWith('Nobody is in danger') || b.units.every(({ side, id, hp }) => side === 'foe' || hpOf(idle, id) >= hp)),
     wins: () => last.result === 'won' && text.includes({ attack: 'blow', kindle: 'lamp', move: chests(b).length > chests(last).length ? 'chest' : 'step', pump: 'step', gift: 'step', end: '-' }[strike.do]) && (text.includes('without the dare') === (b.dare?.state === 'open' && last.dare?.state !== 'won')),
     home: () => b.goal.kind === 'exit' && terrain(last, unitById(last, who!)!) === 'exit',
-    ward: () => hpOf(idle, wardOf(b)!.id) === 0 && (text.includes('can begin') || hpOf(night, wardOf(b)!.id) > 0),
-    falls: () => !unitById(idle, subject!.id) && (text.includes('can begin') ? foes.some(({ id, hp }) => hpOf(last, id) < hp) || happens(({ t }) => t === 'push', foes) : unitById(night, subject!.id) !== undefined) && (!/somebody will fall|Somebody else/.test(text) || b.units.some(({ side, id }) => side === 'crew' && !unitById(night, id))),
+    ward: () => hpOf(idle, wardOf(b)!.id) === 0 && (text.includes('Together') ? hpOf(night, wardOf(b)!.id) <= 0 && canSave(last, wardOf(b)!.id, others) : hpOf(night, wardOf(b)!.id) > 0),
+    falls: () => !unitById(idle, subject!.id) && (text.includes('Together') ? !unitById(night, subject!.id) && canSave(last, subject!.id, others) : unitById(night, subject!.id) !== undefined) && (!/somebody will fall|Somebody else/.test(text) || b.units.some(({ side, id }) => side === 'crew' && !unitById(night, id))),
     dare: () => b.dare?.state === 'open' && last.result === 'playing' && night.dare?.state !== 'failed',
     goalLamp: () => b.props.some(({ id, lit }) => lit && !idle.props.some((prop) => prop.id === id && prop.lit) && night.props.some((prop) => prop.id === id && prop.lit)),
     chest: () => last.crates > b.crates,
@@ -86,7 +110,7 @@ const untrue = (b: Battle, does: readonly Command[], { kind, text: whole, who }:
     sea: () => unitById(last, who!)!.y !== actor!.y,
     self: () => hpOf(idle, who!) < actor!.hp && less(who!),
     leave: () => hpOf(idle, who!) < actor!.hp && hpOf(nightfall(run(b, does.find((command) => command.do === 'move')!).battle).battle, who!) > hpOf(idle, who!),
-    stop: () => less(who!) && foes.some((foe) => now.events.some(({ t }, i) => t === 'attack' && (now.events[i] as { id: number }).id === foe.id) && (!unitById(last, foe.id) || JSON.stringify(unitById(last, foe.id)) !== JSON.stringify(foe) || JSON.stringify(unitById(last, who!)) !== JSON.stringify(actor))),
+    stop: () => less(who!) && foes.some((foe) => now.events.some(({ t }, i) => t === 'attack' && (now.events[i] as { id: number }).id === foe.id) && (!unitById(last, foe.id) || JSON.stringify(unitById(last, foe.id)) !== JSON.stringify(foe))),
     shield: () => less(who!) && last.props.length > b.props.length,
     path: () => {
       const blown = run(b, does[does.length - 1]!.do === 'move' ? does[0]! : strike).battle;
@@ -95,10 +119,43 @@ const untrue = (b: Battle, does: readonly Command[], { kind, text: whole, who }:
       return best(board) > hpOf(idle, subject!.id) && best(board) > best(b);
     },
     exit: () => { const gate = b.terrain.flatMap((ground, i): Cell[] => (ground === 'exit' ? [{ x: i % b.w, y: Math.floor(i / b.w) }] : [])); return beside({ ...last, units: [unitById(last, who!)!] }, gate) < beside({ ...b, units: [actor!] }, gate); },
-    closer: () => { const least = (from: Cell): number => Math.min(...foes.map((foe) => walk(foe, from))); return least(actor!) > 2 && least(unitById(last, who!)!) < least(actor!); },
+    closer: () => strike.do === 'move' && named.some((foe) => walk(foe, unitById(last, who!)!) < walk(foe, actor!)),
     place: () => unitById(last, who!) !== undefined,
   };
+  // Nothing is said of a creature that will be gone by itself.
+  if (named.length > 0 && !['wins', 'hurt', 'falls', 'ward', 'leave', 'self', 'stop', 'goalLamp', 'own'].includes(kind) && named.every(({ id }) => !unitById(idle, id))) return 'is about somebody who falls anyway';
+  // Whoever pays for it is not passed over.
+  if (['falls', 'ward', 'hurt'].includes(kind) && !text.includes('Together') && !/hurt(?! if)|will fall\.|will fall then/.test(text) && b.units.some(({ side, id }) => side === 'crew' && id !== subject!.id && hpOf(night, id) < hpOf(idle, id) && id !== who)) return 'does not say that somebody else pays';
   return checks[kind]() ? null : 'not true';
+};
+
+/** What is wrong with the second step of a hint, or nothing. */
+const unhelpful = (b: Battle, does: readonly Command[], { text, lit }: Pick<Hint, 'text' | 'lit'>): string | null => {
+  const { last, now, then } = played(b, does);
+  const foes = b.units.filter(({ side }) => side === 'foe');
+  const shown = foes.filter((foe) => lit.some((cell) => cell.x === foe.x && cell.y === foe.y));
+  const blow = does.find(({ do: what }) => what === 'attack');
+  const hit = foes.filter(({ id, hp }) => hpOf(last, id) < hp);
+  const moves = ({ id, x, y }: Unit): boolean => { const later = unitById(last, id); return !later || later.x !== x || later.y !== y; };
+  const says: readonly (readonly [RegExp, () => boolean])[] = [
+    [/before it strikes/, () => shown.some(({ id }) => !unitById(last, id))],
+    [/(pushed|dragged|moved)/, () => shown.some(moves)],
+    [/health back/, () => b.units.some(({ side, id, hp }) => side === 'crew' && hpOf(last, id) > hp)],
+    [/taken out of there/, () => b.units.some((one) => one.side === 'crew' && moves(one))],
+    [/put something down/, () => last.props.length > b.props.length],
+    [/without a step|close enough already/, () => does[0] === blow],
+    [/^(First a few steps|Somebody has to walk)/, () => does[0]!.do === 'move' && blow !== undefined],
+    [/a blow first/, () => does[0] === blow && does.length === 2],
+    [/time for a blow from/, () => does[0]!.do === 'move' && blow !== undefined],
+    [/nobody aims at/, () => hpOf(then.battle, (does[0] as { id: number }).id) >= hpOf(b, (does[0] as { id: number }).id)],
+    [/does the rest/, () => shown.some(({ id }) => unitById(last, id) && !unitById(then.battle, id) && unitById(now.battle, id))],
+    [/in one line/, () => hit.every((one) => hit.every((two) => one.size > 1 || two.size > 1 || one.x === two.x || one.y === two.y))],
+    [/has to be cleared|shuts the way/, () => foes.some(moves)],
+    [/way of the blow/, () => does.some(({ do: what }) => what === 'move')],
+    [/Better from afar/, () => b.props.filter(({ kind }) => kind === 'barrel').length > last.props.filter(({ kind }) => kind === 'barrel').length],
+  ];
+  const wrong = says.find(([words, check]) => words.test(text) && !check());
+  return wrong ? `not true: ${wrong[0]}` : null;
 };
 
 /** It gives away neither the attack nor a number, and it points at nothing but who and what it is about. */
@@ -107,7 +164,7 @@ const tells = ({ kind, text, lit, who }: Hint, b: Battle): string | null => {
   const [attack] = Object.values(ATTACKS).filter(({ name }) => new RegExp(`\\b${name}\\b`, 'i').test(text));
   if (attack) return `names ${attack.name}`;
   if (/\d|−|undefined|\{/.test(text)) return 'has a number';
-  if ((text.match(/[.?](?= |$)/g) ?? []).length > 3) return 'is too long';
+  if ((text.match(/[.?](?= |$)/g) ?? []).length > 4) return 'is too long';
   if (who !== null && !lit.some(({ x, y }) => x === unitById(b, who)!.x && y === unitById(b, who)!.y)) return 'does not light up who';
   // An empty cell would be where to go.
   const empty = lit.find((cell) => ![...b.units, ...b.props, ...b.marks].some((one) => one.x === cell.x && one.y === cell.y) && terrain(b, cell) !== 'exit');
@@ -129,9 +186,11 @@ const careless = (b: Battle, does: readonly Command[], { kind, text, who, hurts 
     const good = all.filter((one) => one.score > idle.score && ours.every((_, i) => !bad(i, one.left) || one.left[i]! >= idle.left[i]!) && !(walks(one.does) && bad(at(one.id), one.left)));
     if (ours.some((one, i) => sad(i) > sad(at(hurts)) && good.some(({ left }) => isHelp(one.hp, idle.left[i]!, left[i]!)))) return 'is not about the worst off';
   }
-  if (who === null) return null;
+  // Somebody can be saved, and nothing is said about it.
+  if (hurts === undefined && ours.some((_, i) => idle.left[i]! <= 0 && all.some((one) => one.score > idle.score && one.left[i]! > 0 && ours.every((_, j) => !bad(j, one.left) || one.left[j]! >= idle.left[j]!) && !(walks(one.does) && bad(at(one.id), one.left))))) return 'passes over somebody who can be saved';
+  if (who === null || new RegExp(`^${nameOf(unitById(b, who)!)} will fall this turn`).test(text)) return null;
   const done = all.find((one) => JSON.stringify(one.does) === JSON.stringify(does));
-  if (bad(at(who), idle.left) && hurts !== who && !text.includes('too.') && !text.includes('but will get hurt')) return 'does not say that they are in danger';
+  if (bad(at(who), idle.left) && hurts !== who && !text.includes('too.') && !/but (somebody else )?will get hurt/.test(text) && !new RegExp(`${nameOf(unitById(b, who)!)} (stands in a bad place|will get hurt here)|Together`).test(text)) return 'does not say that they are in danger';
   return done && walks(does) && bad(at(who), done.left) && !['self', 'ward', 'falls'].includes(kind) ? 'sends somebody into harm' : null;
 };
 
@@ -139,6 +198,7 @@ describe('what the light bulb says', () => {
   it('is true on many boards of all missions, and gives no attack, no cell and no number away', () => {
     const wrong: string[] = [];
     const kinds = new Map<HintKind, number>();
+    const ways = new Set<string>();
     let boards = 0;
     for (const [m, mission] of ALL_MISSIONS.entries()) {
       for (const level of ['steady', 'grim'] as const) {
@@ -146,12 +206,15 @@ describe('what the light bulb says', () => {
         let b = createBattleOf(mission, level, m);
         for (let n = 0; n < 9 && b.result === 'playing'; n++) {
           const before = JSON.stringify(b);
-          const does = atOnce(leading(b))?.does ?? [{ do: 'end' } as const];
-          const hint = hintOf(b, does);
+          const lead: Lead = atOnce(leading(b)) ?? { id: -1, does: [{ do: 'end' }] };
+          const { does } = lead;
+          const hint = hintFor(b, lead);
+          const how = howOf(b, does, hint);
+          if (how) ways.add(how.text.replace(/^(Mara|Rook|Juno|Hessel|Edda|Tam) /, ''));
           boards++;
           kinds.set(hint.kind, (kinds.get(hint.kind) ?? 0) + 1);
-          const fault = untrue(b, does, hint) ?? careless(b, does, hint) ?? tells(hint, b) ?? (JSON.stringify(b) === before ? null : 'changes the board') ?? (JSON.stringify(hintOf(b, does)) === JSON.stringify(hint) ? null : 'is another one the next time');
-          if (fault) wrong.push(`${mission.id} ${level} turn ${b.turn}: ${hint.kind} "${hint.text}" ${fault}: ${JSON.stringify(does)}`);
+          const fault = untrue(b, does, hint, lead.with) ?? (how && (unhelpful(b, does, how) ?? tells({ ...hint, ...how }, b) ?? (how.text === hint.text ? 'is the same again' : null))) ?? careless(b, does, hint) ?? tells(hint, b) ?? (JSON.stringify(b) === before ? null : 'changes the board') ?? (JSON.stringify(hintFor(b, lead)) === JSON.stringify(hint) ? null : 'is another one the next time');
+          if (fault) wrong.push(`${mission.id} ${level} turn ${b.turn}: ${hint.kind} "${hint.text}" "${how?.text ?? ''}" ${fault}: ${JSON.stringify(does)}`);
           // Sometimes somebody walks anywhere, so that people get into trouble.
           const free = b.units.filter(({ side, moved }) => side === 'crew' && !moved);
           const cells = free[0] && random.int(0, 2) === 0 ? reachable(b, free[0]).filter(({ path }) => path.length > 0) : [];
@@ -162,6 +225,7 @@ describe('what the light bulb says', () => {
     expect(wrong).toEqual([]);
     expect(boards).toBeGreaterThan(300);
     expect(kinds.size).toBeGreaterThan(14);
+    expect(ways.size).toBeGreaterThan(12);
   }, 180_000);
 
   const said = (b: Battle): Hint => hintOf(b, atOnce(leading(b))?.does ?? [{ do: 'end' }]);
@@ -284,4 +348,143 @@ describe('the danger comes first', () => {
     expect(wrong).toEqual([]);
     expect(walks).toBeGreaterThan(5);
   }, 120_000);
+});
+
+describe('what whoever follows it can rely on', () => {
+  const done = { moved: true, acted: true };
+  const led = (b: Battle): { lead: Lead; hint: Hint; how: string | null } => {
+    const lead: Lead = atOnce(leading(b, undefined, b.shown?.told)) ?? { id: -1, does: [{ do: 'end' }] };
+    const hint = hintFor(b, lead);
+    return { lead, hint, how: howOf(b, lead.does, hint)?.text ?? null };
+  };
+  const only = (b: Battle, ...kinds: string[]): Battle => { b.units = b.units.filter(({ kind }) => kinds.includes(kind)); return b; };
+
+  /** Rook is aimed at by a Gaff, and a Shuck stands in between. With a blow from Rook as well it does not live to see the next turn. */
+  const between = (): Battle => {
+    const b = only(scene(['..g..', '.....', '..s..', '.....', '.....', '..R..'], { goal: { kind: 'clear' } }), 'rook', 'shuck', 'gaff');
+    b.waves = { 9: ['shuck'] };
+    find(b, 'rook').attacks = ['rivet'];
+    return declare(b, 'gaff', 'quill', { who: find(b, 'rook').id });
+  };
+
+  it('speaks of a creature that one blow and the end of the turn fell, and not of a walk, also where the walk comes after the blow', () => {
+    const b = between();
+    const { hint, how } = led(b);
+    expect(hint).toMatchObject({ kind: 'fells', text: 'Shuck may fall this very turn. Let Rook try.', foe: 'shuck' });
+    expect(how).toBe('The blow need not finish it. The end of the turn does the rest.');
+    const shuck = find(b, 'shuck').id;
+    const both: (readonly Command[])[] = [];
+    atOnce(goodMove(b, undefined, ({ does, after }, night) => { if (does[0]?.do === 'attack' && does.length === 2 && unitById(after, shuck) && !unitById(night, shuck)) both.push(does); }));
+    expect(both.length).toBeGreaterThan(0);
+    for (const does of both) expect(['fells', 'own']).toContain(hintOf(b, does).kind);
+  });
+
+  it('says nothing of a creature that will be gone by the end of the turn anyway', () => {
+    const b = only(scene(['..s..', '.....', '..M..'], { goal: { kind: 'clear' } }), 'mara', 'shuck');
+    b.waves = { 9: ['shuck'] };
+    b.fire[2] = 2;
+    find(b, 'shuck').hp = 1;
+    expect(led(b).hint.text).toBe('Nobody is in danger here. You can end the turn.');
+    b.fire[2] = 0;
+    expect(led(b).hint.text).toContain('Shuck');
+  });
+
+  it('says which creature a walk leads to and what for, and sends nobody for a walk that gains nothing', () => {
+    const far = (rows: number): Battle => {
+      const b = only(scene([...Array.from({ length: rows }, (_, i) => (i === 0 ? '..s..' : '.....')), '..M..'], { goal: { kind: 'clear' } }), 'mara', 'shuck');
+      b.waves = { 9: ['shuck'] };
+      find(b, 'mara').attacks = ['hook'];
+      return b;
+    };
+    const { hint } = led(far(7));
+    expect(hint).toMatchObject({ kind: 'closer', text: 'Shuck is still out of reach. Let Mara go closer, to strike next turn.', foe: 'shuck', lit: [{ x: 2, y: 7 }, { x: 2, y: 0 }] });
+    // Too far for two turns. It comes by itself.
+    expect(led(far(14)).hint.text).toBe('Nobody is in danger here. You can end the turn.');
+  });
+
+  it('tells somebody once a turn that they stand badly, and then speaks of something else', () => {
+    const b = only(scene(['.....', '..M..', '..s..', '.....', '....w'], { goal: { kind: 'survive', turns: 9 } }), 'mara', 'shuck', 'wheeze');
+    declare(b, 'shuck', 'pinch', { dir: 0 });
+    Object.assign(find(b, 'mara'), { hp: 9, maxHp: 9, acted: true });
+    b.units.push({ ...find(b, 'mara'), id: 90, kind: 'rook', x: 4, y: 0, hp: 10, maxHp: 10, acted: false, moved: true, attacks: ['rivet'], charges: {} });
+    const first = led(b);
+    expect(first.hint.text).toBe('Mara will get hurt here, but can still walk away.');
+    expect(first.how).toBe('Any cell is enough that nobody aims at.');
+    const told = [telling(b, first.hint)!];
+    expect(told).toEqual([{ id: find(b, 'mara').id, x: 2, y: 1, hp: 9, left: 7 }]);
+    const next = { ...b, shown: { turn: b.turn, told } };
+    expect(led(next).hint.text).toMatch(/^Wheeze .* Let /);
+    // For another loss, or where there is nothing else, it is said again.
+    expect(led({ ...next, units: next.units.map((one) => (one.kind === 'mara' ? { ...one, hp: 2 } : one)) }).hint.text).toMatch(/^Mara will fall/);
+    expect(led({ ...next, units: next.units.filter(({ kind }) => !['rook', 'wheeze'].includes(kind)) }).hint.text).toBe(first.hint.text);
+  });
+
+  it('names all whom it takes where nobody can save somebody alone, and says so where they cannot be saved', () => {
+    const b = only(scene(['M.s..', '.....', '..J..', '.....', 'R.s..'], { goal: { kind: 'survive', turns: 9 } }), 'mara', 'rook', 'juno', 'shuck');
+    const [one, two] = b.units.filter(({ kind }) => kind === 'shuck') as [Unit, Unit];
+    Object.assign(one, { x: 2, y: 1, hp: 1, intents: [{ attack: 'pinch', aim: { dir: 2 } }] });
+    Object.assign(two, { x: 2, y: 3, hp: 1, intents: [{ attack: 'pinch', aim: { dir: 0 } }] });
+    Object.assign(find(b, 'juno'), { hp: 2, ...done });
+    Object.assign(find(b, 'mara'), { attacks: ['hook'] });
+    Object.assign(find(b, 'rook'), { attacks: ['rivet'] });
+    const { lead, hint, how } = led(b);
+    expect(hint.text).toMatch(/^Juno will fall if nothing is done\. Together they can prevent it: (Mara and Rook|Rook and Mara)\.$/);
+    expect(hint.lit).toHaveLength(3);
+    expect(how).toMatch(/^Let (Mara|Rook) begin\.$/);
+    expect(lead.with).toHaveLength(1);
+    Object.assign(find(b, 'rook'), done);
+    expect(led(b).hint.text).toMatch(/^Juno will fall this turn\. .*Mara/);
+  });
+
+  /** Boards from games in which the light bulb was wrong (review 46). */
+  const LIGHT = JSON.parse(readFileSync(new URL('./light.json', import.meta.url), 'utf8')) as Record<string, { mission: string; dared: boolean; battle: Battle }>;
+  const onBoard = (name: string) => {
+    const { battle: b, mission, dared } = LIGHT[name]!;
+    const heeds = dared ? undefined : meaning(mission);
+    const lead: Lead = atOnce(leading(b, heeds)) ?? { id: -1, does: [{ do: 'end' }] };
+    const hint = hintFor(b, lead);
+    const end = (does: readonly Command[]): Battle => { const last = does.reduce((now, command) => run(now, command).battle, b); return last.result === 'playing' ? dusk(last) : last; };
+    return { b, lead, hint, fault: untrue(b, lead.does, hint, lead.with), crew: (kind: CrewKind, does = lead.does): number => hpOf(end(does), find(b, kind).id) };
+  };
+
+  it('calls a creature stopped only if something has happened to it', () => {
+    expect(onBoard('stop').hint.text).toBe('Mara will get hurt here, but it need not be so bad.');
+  });
+  it('lets nobody pay for a walk that comes first', () => {
+    expect(onBoard('tidyDeath').crew('edda')).toBe(3);
+  });
+  it('sees somebody who can be spared great harm although somebody else is worse off', () => {
+    const { hint, crew } = onBoard('nothing');
+    expect(hint.hurts).toBeDefined();
+    expect(crew('mara')).toBe(10);
+  });
+  it('does not pass over what nobody can prevent alone', () => {
+    expect(onBoard('bell').hint.text).toBe('The bell will break if nothing is done. Together they can prevent it: Rook and Hessel.');
+    expect(onBoard('selfFalls').hint.text).toBe('Rook will fall if nothing is done. Together they can prevent it: Rook and Juno.');
+    // Mara would fall as well and could save herself, but the mission goes with the stove.
+    expect(onBoard('guarded').hint.text).toBe('The stove will break if nothing is done. Together they can prevent it: Mara and Hessel.');
+    expect(onBoard('begin').hint.text).toBe('I see no way to stop it: The engine will break, and the mission is lost.');
+  });
+  it('gives nobody the credit for a dare that somebody else can win already', () => {
+    expect(onBoard('dare').hint.text).not.toContain('further');
+  });
+  it('says that somebody else pays', () => {
+    expect(onBoard('dire').hint.text).toBe('Mara will fall if nothing is done. Edda can prevent it, but somebody else will get hurt.');
+  });
+  it('does not call that the end of the turn costs nothing where the dare goes with it', () => {
+    expect(onBoard('endDare').hint.text).toBe('Nobody is in danger here, but the dare is lost when this turn ends.');
+  });
+  it('does not say of a creature that it stands in the dark because somebody would take the light away', () => {
+    const b = only(scene(['sR...', '.....']), 'rook', 'shuck');
+    const { id } = Object.assign(find(b, 'rook'), { attacks: ['worklamp'], charges: { worklamp: 2 } });
+    const does = [{ do: 'move', id, to: { x: 3, y: 0 } }, { do: 'attack', id, attack: 'worklamp', at: { x: 2, y: 0 } }] as const;
+    expect([isLit(b, find(b, 'shuck')), isLit(played(b, does.slice(0, 1)).last, find(b, 'shuck')), isLit(played(b, does).last, find(b, 'shuck'))]).toEqual([true, false, true]);
+    expect(hintOf(b, does).kind).not.toBe('light');
+  });
+  it('speaks of somebody who can be saved, also where it costs more than usual', () => {
+    const { hint, crew, fault } = onBoard('saved');
+    expect(hint).toMatchObject({ kind: 'falls', text: expect.stringContaining('Mara will fall if nothing is done') as string });
+    expect(crew('mara')).toBeGreaterThan(0);
+    expect(fault).toBeNull();
+  });
 });

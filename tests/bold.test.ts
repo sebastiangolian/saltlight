@@ -55,11 +55,15 @@ describe('the light bulb and the dares', () => {
   it('says who can do it next', () => {
     // Juno weakens one of the two on both sides of Mara, and the anchor swing does the rest.
     const b = { ...scene(['......', '.sMs..', '......', '...J..', '......'], { goal: { kind: 'clear' }, waves: { 9: ['shuck'] } }), dare: taken({ ...dareById('store-many')!, n: 2 }) };
-    for (const unit of b.units) if (unit.side === 'foe') unit.hp = unit.x === 1 ? 1 : 2;
+    for (const unit of b.units) if (unit.side === 'foe') unit.hp = unit.x === 1 ? 1 : 4;
     const mara = b.units.find(({ kind }) => kind === 'mara')!;
     const near = run(b, { do: 'move', id: b.units.find(({ kind }) => kind === 'juno')!.id, to: { x: 3, y: 2 } }).battle;
     expect(mara.attacks).toContain('anchor');
     expect(saying(near, [{ do: 'attack', id: b.units.find(({ kind }) => kind === 'juno')!.id, attack: 'flare', at: { x: 3, y: 1 } }])).toContain('Then Mara: 2 at once.');
+    // Where she can do it already, Juno adds nothing.
+    for (const unit of near.units) if (unit.side === 'foe') unit.hp = 1;
+    near.units.find(({ side, x }) => side === 'foe' && x === 3)!.hp = 2;
+    expect(saying(near, [{ do: 'attack', id: b.units.find(({ kind }) => kind === 'juno')!.id, attack: 'flare', at: { x: 3, y: 1 } }])).not.toContain('at once');
   });
 
   it('counts a brood as the two that it leaves to be drowned', () => {
