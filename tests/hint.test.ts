@@ -46,8 +46,17 @@ const canSave = (b: Battle, id: number, others: readonly number[]): boolean => {
   return best.some(({ after }) => after.result === 'won' || (after.result === 'playing' && hpOf(dusk(after), id) > 0)) || (others.length > 1 && best.slice(0, 15).some((one) => canSave(one.after, id, others.filter((other) => other !== one.id))));
 };
 
+/** Can these people, each with one order, keep all of those alive in this turn? */
+const canSaveAll = (b: Battle, ids: readonly number[], [who, ...others]: readonly number[]): boolean => {
+  if (b.result !== 'playing') return b.result === 'won';
+  if (who === undefined) return ids.every((id) => hpOf(dusk(b), id) > 0);
+  const orders: Battle[] = [];
+  atOnce(goodMove(b, undefined, ({ id, after }) => { if (id === who) orders.push(after); }));
+  return orders.some((after) => canSaveAll(after, ids, others));
+};
+
 /** What is wrong with this hint for this good order, or nothing. Only the rules are asked. */
-const untrue = (b: Battle, does: readonly Command[], { kind, text: all1, who }: Hint, others: readonly number[] = []): string | null => {
+const untrue = (b: Battle, does: readonly Command[], { kind, text: all1, who }: Hint, { with: others = [], rest: savers = [] }: Partial<Lead> = {}): string | null => {
   const warned = /^(.+?) will (?:fall|break) this turn\. /.exec(all1);
   if (warned) {
     const ours = [...b.units.filter(({ side }) => side === 'crew'), ...[wardOf(b) ?? []].flat()].find((one) => ('side' in one ? nameOf(one) : WARDS[wardOf(b)!.kind].name) === warned[1])!;
@@ -65,14 +74,35 @@ const untrue = (b: Battle, does: readonly Command[], { kind, text: all1, who }: 
   const all = [...events, ...then.events];
   const actor = does[0]!.do === 'end' ? undefined : unitById(b, (does[0] as Extract<Command, { do: 'move' }>).id)!;
   if (who !== null && who !== actor?.id) return 'somebody else does it';
-  if (who !== null && !text.includes(nameOf(actor!))) return 'does not say who';
+  if (who !== null && !text.includes(nameOf(actor!)) && !text.includes('Each of them')) return 'does not say who';
   if (whole.includes('in a bad place') && !isDire(actor!.hp, hpOf(idle, who!))) return 'is no bad place';
-  if (/will get hurt( too)?\.$/.test(whole) && kind !== 'self' && !(hpOf(night, who!) < actor!.hp)) return 'whoever helps is not hurt';
+  if (/(?<!somebody else )will get hurt( too)?\.$/.test(whole) && kind !== 'self' && !(hpOf(night, who!) < actor!.hp)) return 'whoever helps is not hurt';
   const strike = does.at(-1)!;
   const foes = b.units.filter(({ side }) => side === 'foe');
   /** The creatures whose name comes first. There may be several of a kind. */
   const named = foes.filter((foe) => text.startsWith(nameOf(foe)) || text.startsWith(`Only ${nameOf(foe)} `));
   const [subject] = [...b.units.filter(({ side }) => side === 'crew'), ...[wardOf(b) ?? []].flat()].filter((one) => text.startsWith('side' in one ? nameOf(one) : WARDS[wardOf(b)!.kind].name));
+  /** Where several fall, all of them are named, and who can save whom holds also when all of that is done one after the other. */
+  const several = /^(.+?) will fall if nothing is done\. (.*)$/.exec(text);
+  const people = b.units.filter(({ side }) => side === 'crew');
+  const fallers = people.filter(({ id }) => !unitById(idle, id));
+  if (several && / and |^All of you/.test(several[1]!)) {
+    const [, called, rest] = several as unknown as [string, string, string];
+    const names = called === 'All of you' && fallers.length > 2 && fallers.length === people.length ? fallers.map(nameOf).join(' and ') : called;
+    const saved = fallers.filter(({ id }) => unitById(night, id));
+    if (fallers.length < 2 || fallers.some((one) => !names.includes(nameOf(one))) || names.split(/, | and /).length !== fallers.length) return 'does not name all who fall';
+    if (saved.length === 0) return 'saves nobody';
+    if (rest.includes('can prevent it') !== (saved.length === fallers.length)) return 'does not say that it does not save all';
+    const says = (one: Unit): boolean => rest.startsWith('Each of them') || new RegExp(`${nameOf(one)}[^.]* can still get out`).test(rest) || new RegExp(`can (save|help) [^.]*${nameOf(one)}`).test(rest);
+    if (saved.length < fallers.length && saved.some((one) => !says(one))) return 'does not say whom it saves';
+    const helpers = savers.map(({ who: one }) => one);
+    // More than four sentences nobody reads.
+    if ((text.match(/\.(?= |$)/g) ?? []).length < 4 && fallers.some((one) => !saved.includes(one) && says(one) !== (savers.some(({ whom }) => whom === one.id)))) return 'says something else of whoever is left';
+    if (savers.length > 0 && !canSaveAll(last, fallers.filter((one) => saved.includes(one) || says(one)).map(({ id }) => id), helpers)) return 'promises too much';
+    if (!/somebody (else )?will|will get hurt/.test(rest) && people.some(({ id }) => hpOf(night, id) < hpOf(idle, id))) return 'does not say that somebody else pays';
+    return null;
+  }
+  if (kind === 'falls' && fallers.length > 1 && (unitById(night, subject!.id) || fallers.some(({ id }) => unitById(night, id)))) return 'passes over somebody who falls as well';
   const less = (id: number): boolean => hpOf(night, id) > hpOf(idle, id);
   const happens = (what: (event: Event) => boolean, ids = named): boolean => ids.some(({ id }) => all.some((event) => 'id' in event && event.id === id && what(event)));
   const hurt = (...causes: string[]) => (event: Event): boolean => event.t === 'hurt' && causes.includes(event.cause ?? '');
@@ -190,7 +220,7 @@ const careless = (b: Battle, does: readonly Command[], { kind, text, who, hurts 
   if (hurts === undefined && ours.some((_, i) => idle.left[i]! <= 0 && all.some((one) => one.score > idle.score && one.left[i]! > 0 && ours.every((_, j) => !bad(j, one.left) || one.left[j]! >= idle.left[j]!) && !(walks(one.does) && bad(at(one.id), one.left))))) return 'passes over somebody who can be saved';
   if (who === null || new RegExp(`^${nameOf(unitById(b, who)!)} will fall this turn`).test(text)) return null;
   const done = all.find((one) => JSON.stringify(one.does) === JSON.stringify(does));
-  if (bad(at(who), idle.left) && hurts !== who && !text.includes('too.') && !/but (somebody else )?will get hurt/.test(text) && !new RegExp(`${nameOf(unitById(b, who)!)} (stands in a bad place|will get hurt here)|Together`).test(text)) return 'does not say that they are in danger';
+  if (bad(at(who), idle.left) && hurts !== who && !text.includes('too.') && !/but (somebody else )?will get hurt/.test(text) && !new RegExp(`${nameOf(unitById(b, who)!)} (stands in a bad place|will get hurt (here|then))|Together|^[^.]*${nameOf(unitById(b, who)!)}[^.]* will fall if|^All of you will fall`).test(text)) return 'does not say that they are in danger';
   return done && walks(does) && bad(at(who), done.left) && !['self', 'ward', 'falls'].includes(kind) ? 'sends somebody into harm' : null;
 };
 
@@ -213,7 +243,7 @@ describe('what the light bulb says', () => {
           if (how) ways.add(how.text.replace(/^(Mara|Rook|Juno|Hessel|Edda|Tam) /, ''));
           boards++;
           kinds.set(hint.kind, (kinds.get(hint.kind) ?? 0) + 1);
-          const fault = untrue(b, does, hint, lead.with) ?? (how && (unhelpful(b, does, how) ?? tells({ ...hint, ...how }, b) ?? (how.text === hint.text ? 'is the same again' : null))) ?? careless(b, does, hint) ?? tells(hint, b) ?? (JSON.stringify(b) === before ? null : 'changes the board') ?? (JSON.stringify(hintFor(b, lead)) === JSON.stringify(hint) ? null : 'is another one the next time');
+          const fault = untrue(b, does, hint, lead) ?? (how && (unhelpful(b, does, how) ?? tells({ ...hint, ...how }, b) ?? (how.text === hint.text ? 'is the same again' : null))) ?? careless(b, does, hint) ?? tells(hint, b) ?? (JSON.stringify(b) === before ? null : 'changes the board') ?? (JSON.stringify(hintFor(b, lead)) === JSON.stringify(hint) ? null : 'is another one the next time');
           if (fault) wrong.push(`${mission.id} ${level} turn ${b.turn}: ${hint.kind} "${hint.text}" "${how?.text ?? ''}" ${fault}: ${JSON.stringify(does)}`);
           // Sometimes somebody walks anywhere, so that people get into trouble.
           const free = b.units.filter(({ side, moved }) => side === 'crew' && !moved);
@@ -436,6 +466,51 @@ describe('what whoever follows it can rely on', () => {
     expect(led(b).hint.text).toMatch(/^Juno will fall this turn\. .*Mara/);
   });
 
+  describe('where two people fall at once', () => {
+    /** A Shuck beside each of them, and Mara far away. */
+    const two = (rook: Partial<Unit> = {}, hessel: Partial<Unit> = {}, mara: Partial<Unit> = done): Battle => {
+      const b = only(scene(['Rs...', '.....', '.M...', '.....', 'Hs...'], { goal: { kind: 'survive', turns: 9 } }), 'mara', 'rook', 'hessel', 'shuck');
+      b.waves = { 9: ['shuck'] };
+      for (const one of b.units) if (one.kind === 'shuck') one.intents = [{ attack: 'pinch', aim: { dir: 3 } }];
+      Object.assign(find(b, 'rook'), { hp: 2, attacks: [], ...rook });
+      Object.assign(find(b, 'hessel'), { hp: 2, attacks: [], ...hessel });
+      Object.assign(find(b, 'mara'), { attacks: ['hook'], ...mara });
+      return b;
+    };
+    const fault = (b: Battle): string | null => { const { lead, hint } = led(b); return untrue(b, lead.does, hint, lead) ?? tells(hint, b); };
+
+    it('names both, and says that each of them can still walk away', () => {
+      const b = two();
+      const { hint, lead } = led(b);
+      expect(hint).toMatchObject({ kind: 'falls', text: 'Rook and Hessel will fall if nothing is done. Each of them can still get out of it.' });
+      for (const kind of ['rook', 'hessel'] as const) expect(hint.lit).toContainEqual({ x: find(b, kind).x, y: find(b, kind).y, size: 1 });
+      expect(lead.rest).toHaveLength(1);
+      expect(fault(b)).toBeNull();
+    });
+
+    it('says who can save whom, and promises nothing for whoever is left', () => {
+      const walked = two({}, { moved: true }, {});
+      expect(led(walked).hint.text).toMatch(/^Rook and Hessel will fall if nothing is done\. (Rook can still get out of it\. Mara can help Hessel|Mara can save one of them: Hessel\.( Mara will get hurt then\.)? Rook can still get out of it)\.$/);
+      expect(fault(walked)).toBeNull();
+      const held = two({}, done);
+      expect(led(held).hint.text).toBe('Rook and Hessel will fall if nothing is done. Rook can still get out of it.');
+      expect(led(held).lead.rest).toBeUndefined();
+      const one = two(done, done, {});
+      expect(led(one).hint.text).toMatch(/^Rook and Hessel will fall if nothing is done\. Mara can save one of them: (Rook|Hessel)\./);
+      expect(fault(one)).toBeNull();
+    });
+
+    it('says it in one word where nobody would be left', () => {
+      const b = two({}, {}, { hp: 2, attacks: [] });
+      const mara = find(b, 'mara');
+      b.units.push({ ...find(b, 'shuck'), id: b.nextId++, x: mara.x + 1, y: mara.y });
+      expect(led(b).hint.text).toBe('All of you will fall if nothing is done. Each of them can still get out of it.');
+      Object.assign(find(b, 'hessel'), done);
+      expect(led(b).hint.text).toMatch(/^All of you will fall if nothing is done\. (Mara and Rook|Rook and Mara) can still get out of it\.$/);
+      expect(fault(b)).toBeNull();
+    });
+  });
+
   /** Boards from games in which the light bulb was wrong (review 46). */
   const LIGHT = JSON.parse(readFileSync(new URL('./light.json', import.meta.url), 'utf8')) as Record<string, { mission: string; dared: boolean; battle: Battle }>;
   const onBoard = (name: string) => {
@@ -444,7 +519,7 @@ describe('what whoever follows it can rely on', () => {
     const lead: Lead = atOnce(leading(b, heeds)) ?? { id: -1, does: [{ do: 'end' }] };
     const hint = hintFor(b, lead);
     const end = (does: readonly Command[]): Battle => { const last = does.reduce((now, command) => run(now, command).battle, b); return last.result === 'playing' ? dusk(last) : last; };
-    return { b, lead, hint, fault: untrue(b, lead.does, hint, lead.with), crew: (kind: CrewKind, does = lead.does): number => hpOf(end(does), find(b, kind).id) };
+    return { b, lead, hint, fault: untrue(b, lead.does, hint, lead), crew: (kind: CrewKind, does = lead.does): number => hpOf(end(does), find(b, kind).id) };
   };
 
   const second = (name: string): string | null => { const { b, lead, hint } = onBoard(name); return howOf(b, lead.does, hint)?.text ?? null; };

@@ -50,6 +50,12 @@ describe('the service worker', () => {
       expect(await ask(async () => 'new', 'kept')).toBe('new');
     });
 
+    it('past the memory of the browser, which may still hold the version before', async () => {
+      const asked = vi.fn(async () => 'new');
+      await ask(asked, 'kept');
+      expect(asked.mock.calls).toEqual([['https://game.example/', expect.objectContaining({ cache: 'no-cache', redirect: 'manual' })]]);
+    });
+
     it('from the phone when there is no network, or one that does not answer', async () => {
       expect(await ask(() => Promise.reject(new Error('offline')), 'kept')).toBe('kept');
       expect(await ask(never, 'kept')).toBe('kept');

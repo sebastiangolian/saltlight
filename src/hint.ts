@@ -46,13 +46,20 @@ export interface Hint {
 /** Somebody who has been told in this turn that they will get hurt where they stand, and for how much. */
 export interface Told extends Cell { id: number; hp: number; left: number }
 
+/** Somebody can keep somebody else, or themselves, from falling. */
+export interface Rescue { who: number; whom: number }
+
 /** What else is known to whoever says it. */
 export interface Aside {
+  /** Where several people fall and this order does not save them all: who can still save one of the others after it. */
+  rest?: readonly Rescue[];
   /** Those who have to do something after this order, because it takes more than one of them. */
   with?: readonly number[];
   /** Whoever stands there as before for the same loss does not hear it again. */
   told?: readonly Told[];
 }
+/** More than that nobody reads in the middle of a turn. */
+const SENTENCES = 4;
 /** About somebody's own place, and nobody else can do anything about it. */
 const OWN: readonly HintKind[] = ['leave', 'self', 'stop', 'shield', 'path'];
 /** What to remember of this hint for the rest of the turn. Who would fall hears it every time. */
@@ -186,7 +193,7 @@ const gets = (b: Battle, id: number, foe: number): boolean => {
 };
 
 /** What to say instead of this order. `does` is a good one, as `leading` finds it. */
-export const hintOf = (b: Battle, does: readonly Command[], haven?: Haven, { with: others = [], told }: Aside = {}): Hint => {
+export const hintOf = (b: Battle, does: readonly Command[], haven?: Haven, { with: others = [], told, rest: savers = [] }: Aside = {}): Hint => {
   const [first] = does;
   const quiet = (kind: HintKind, text: string): Hint => ({ kind, text, who: null, lit: [] });
   if (!first || !('id' in first)) {
@@ -233,15 +240,39 @@ export const hintOf = (b: Battle, does: readonly Command[], haven?: Haven, { wit
   const people = b.units.filter(isCrew);
   /** Somebody else pays for it. */
   const pays = (saved: Thing): boolean => [...(ward ? [ward] : []), ...people].some((one) => one.id !== me.id && one.id !== saved.id && left(one, night) < left(one, idle));
-  const rescue = (kind: HintKind, name: string, one: Thing, breaks: boolean): Hint => {
-    const needs = breaks ? t('{name} will break if nothing is done.', { name }) : t('{name} will fall if nothing is done.', { name });
-    const helps = dear ? t('{who} can prevent it, but somebody will fall.', { who }) : still ? t('{who} can prevent it, but will get hurt.', { who }) : pays(one) ? t('{who} can prevent it, but somebody else will get hurt.', { who }) : dire ? t('{who} can prevent it, and get out of harm too.', { who }) : t('{who} can prevent it.', { who });
-    return { ...said(kind, `${needs} ${helps}`, one), hurts: one.id, helps: one.id };
+  /** All who fall, and everybody in one word. */
+  const fall = (all: readonly Unit[]): string => (all.length > 2 && all.length === people.length ? t('All of you will fall if nothing is done.') : t('{names} will fall if nothing is done.', { names: listed(all.map(nameOf)) }));
+  const rescue = (kind: HintKind, name: string, one: Thing, breaks: boolean, all: readonly Unit[] = []): Hint => {
+    const needs = breaks ? t('{name} will break if nothing is done.', { name }) : all.length > 1 ? fall(all) : t('{name} will fall if nothing is done.', { name });
+    const helps = dear ? t('{who} can prevent it, but somebody will fall.', { who }) : still ? t('{who} can prevent it, but will get hurt.', { who }) : pays(one) ? t('{who} can prevent it, but somebody else will get hurt.', { who }) : dire && !(all.length > 1 && all.includes(me)) ? t('{who} can prevent it, and get out of harm too.', { who }) : t('{who} can prevent it.', { who });
+    return { ...said(kind, `${needs} ${helps}`, one, ...all.filter((other) => other !== one)), hurts: one.id, helps: one.id };
+  };
+  /** Several people fall, and this order does not save them all. First all of them, then who can save whom. */
+  const partly = (all: readonly Unit[], some: readonly Unit[]): Hint => {
+    const itself = some.includes(me);
+    const helped = some.filter((one) => one !== me);
+    const rest = savers.flatMap(({ who: one, whom }) => {
+      const [saver, other] = [unitById(b, one), all.find(({ id }) => id === whom)];
+      return saver && other && !some.includes(other) ? [{ saver, other }] : [];
+    });
+    // Whoever looks after themselves is named together.
+    const own = [...(itself ? [me] : []), ...rest.flatMap(({ saver, other }) => (saver === other ? [other] : []))];
+    const names = listed((own.length > 0 ? all.filter((one) => own.includes(one)) : []).map(nameOf));
+    const out = own.length === all.length ? t('Each of them can still get out of it.') : own.length > 1 ? t('{names} can still get out of it.|several', { names }) : own.length === 1 ? t('{who} can still get out of it.', { who: names }) : '';
+    const mine = itself ? (helped.length > 0 ? t('{who} can help {name}.', { who, name: listed(helped.map(nameOf)) }) : '') : some.length === 1 ? t('{who} can save one of them: {name}.', { who, name: nameOf(some[0]!) }) : t('{who} can save {names}.', { who, names: listed(some.map(nameOf)) });
+    // Who falls only then, or gets hurt then.
+    const costs = price.others.length > 0 || (price.me && !all.includes(me)) ? t('But then somebody else will fall.') : some.some(pays) ? t('But then somebody else will get hurt.') : all.includes(me) ? '' : still ? t('{who} will get hurt then.', { who }) : dire ? t('{who} gets out of harm too.', { who }) : '';
+    const others = rest.flatMap(({ saver, other }) => (saver === other ? [] : [t('{who} can help {name}.', { who: nameOf(saver), name: nameOf(other) })]));
+    const text = [fall(all), ...(itself ? [out, mine, costs] : [mine, costs, out]), ...others].filter(Boolean).slice(0, SENTENCES).join(' ');
+    return { ...said('falls', text, ...all, ...(itself && helped.length === 0 ? strikers(b, now.events, me.id).slice(0, 1) : [])), hurts: some[0]!.id, helps: some[0]!.id };
   };
   const breaks = ward !== undefined && wardOf(idle)?.hp === 0;
   if (breaks && (wardOf(night)?.hp ?? 0) > 0) return rescue('ward', WARDS[ward.kind].name, ward, true);
   const lostOnes = people.filter(({ id }) => !unitById(idle, id));
-  const saved = lostOnes.find(({ id }) => unitById(night, id));
+  const safe = lostOnes.filter(({ id }) => unitById(night, id));
+  const [saved] = safe;
+  if (saved && safe.length < lostOnes.length) return partly(lostOnes, safe.includes(me) ? [me, ...safe.filter((one) => one !== me)] : safe);
+  if (saved && safe.length > 1) return rescue('falls', nameOf(saved), saved, false, safe);
   if (saved === me) return { ...said('falls', !dear && pays(me) ? t('{who} will fall if nothing is done, but can still get out of it. Somebody else will get hurt then.', { who }) : dear ? t('{who} will fall if nothing is done, but can still get out of it. Somebody else will fall then.', { who }) : t('{who} will fall if nothing is done, but can still get out of it.', { who }), ...strikers(b, now.events, me.id).slice(0, 1)), hurts: me.id, helps: me.id };
   if (saved) return rescue('falls', nameOf(saved), saved, false);
   // One order is not enough. It takes those who are named, or nobody knows how to prevent it, and then that is not passed over.

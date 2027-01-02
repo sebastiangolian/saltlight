@@ -104,8 +104,8 @@ describe('a battle that is saved, or moved to another device', () => {
     const place = createWatch(9, CREW_KINDS.slice(0, 4), true);
     let battle = createBattle(place, people().slice(0, 4), 9);
     for (let i = 0; i < 4; i++) battle = run(battle, { do: 'end' }).battle;
-    const whole = { version: 1, mission: null, theme: place.theme, rewinds: 2, battle: { ...battle, falls: [{ kind: 'mara', turn: 2, blows: [{ amount: 2, by: 'shuck', with: 'pinch' }], sea: false }], deeds: { done: [{ what: 'saved', by: 'mara', to: 'rook', with: 'hook' }], opened: [], struck: ['mara'], hurt: true, harm: { pinch: 2 } }, tally: { drowned: 0, lamps: 0, rings: 0, hurt: true }, shown: { turn: 5, move: 'here', told: [{ id: 1, x: 1, y: 1, hp: 5, left: 3 }], idea: { id: 1, does: [{ do: 'move', id: 1, to: { x: 1, y: 1 } }], with: [2] } } } };
-    expect(readInterrupted('watch', whole)).not.toBeNull();
+    const whole = { version: 1, mission: null, theme: place.theme, rewinds: 2, battle: { ...battle, falls: [{ kind: 'mara', turn: 2, blows: [{ amount: 2, by: 'shuck', with: 'pinch' }], sea: false }], deeds: { done: [{ what: 'saved', by: 'mara', to: 'rook', with: 'hook' }], opened: [], struck: ['mara'], hurt: true, harm: { pinch: 2 } }, tally: { drowned: 0, lamps: 0, rings: 0, hurt: true }, shown: { turn: 5, move: 'here', told: [{ id: 1, x: 1, y: 1, hp: 5, left: 3 }], idea: { id: 1, does: [{ do: 'move', id: 1, to: { x: 1, y: 1 } }], with: [2], rest: [{ who: 1, whom: 2 }] } } } };
+    expect(readInterrupted('watch', whole)?.battle.shown).toEqual(whole.battle.shown);
     const paths: (readonly string[])[] = [];
     const walk = (value: unknown, path: readonly string[]): void => {
       paths.push(path);

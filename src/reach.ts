@@ -228,12 +228,13 @@ export const insteadText = (unit: Unit, from: AttackId, now: AttackId, target: U
 
 /** Why one attack does not get to somebody. */
 export const why = (b: Battle, unit: Unit, id: AttackId, target: Unit): string => {
-  const { name, shape, range } = attackOf(unit, id);
+  const { name, shape, range, lamp, keg } = attackOf(unit, id);
   const cells = cellsOf(target);
   const other = unfit(unit, id, target);
   if (other) return other;
   const far = Math.min(...cells.map((cell) => walk(unit, cell)));
   const inLine = cells.find((cell) => cell.x === unit.x || cell.y === unit.y);
+  if (lamp || keg) return t('{name} only goes onto an empty cell right beside.', { name });
   if (shape === 'touch' || shape === 'around') return t('{name} only hits the next cell.', { name });
   if (shape === 'lob') return t('{name} flies {n} cells.', { name, n: range });
   if (!inLine) return t('{name} flies in a straight line only.', { name });

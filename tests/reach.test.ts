@@ -210,7 +210,8 @@ describe('why a creature cannot be hit', () => {
     [['M.R.s'], 'mara', 'harpoon', 'Rook is in the way.'],
     [['M.#.s'], 'mara', 'harpoon', 'There is a wall in the way.'],
     [['Rs.'], 'rook', 'worklamp', 'Work lamp needs an empty cell.'],
-    [['R.s'], 'rook', 'worklamp', 'Work lamp only hits the next cell.'],
+    [['R.s'], 'rook', 'worklamp', 'Work lamp only goes onto an empty cell right beside.'],
+    [['D.s'], 'edda', 'keg', 'Powder keg only goes onto an empty cell right beside.'],
     [['Ds.'], 'edda', 'keg', 'Powder keg needs an empty cell.'],
     [['Js.'], 'juno', 'patch', 'Patch up is only for friends.'],
   ] as const)('%j, %s with %s: %s', (map, who, attack, text) => {

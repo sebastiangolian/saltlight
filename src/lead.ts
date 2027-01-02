@@ -3,7 +3,7 @@ import { allowed, dusk, nightfall, run } from './game/battle';
 import { unitById, wardOf } from './game/board';
 import type { Battle, Command } from './game/state';
 import { goodMove, type Heeds, type Idea } from './game/thinker';
-import { hintOf, isDire, isHelp, isTold, opens, plight, strikers, type Haven, type Hint, type HintKind, type Told } from './hint';
+import { hintOf, isDire, isHelp, isTold, opens, plight, strikers, type Haven, type Hint, type HintKind, type Rescue, type Told } from './hint';
 import { after } from './idea';
 
 /**
@@ -15,8 +15,8 @@ import { after } from './idea';
 /** An order, and what everybody of ours, and what is guarded, has left when the turn ends after it. */
 interface Note { id: number; does: readonly Command[]; score: number; left: readonly number[]; /** A creature is gone when the turn ends that would still be there. */ fells: boolean; after: Battle }
 
-/** An order, and who has to do something after it where one alone is not enough. */
-export interface Lead extends Idea { with?: readonly number[] }
+/** An order, and who has to do something after it where one alone is not enough. `rest`: who can save whom after it, where it saves only some of those who fall. */
+export interface Lead extends Idea { with?: readonly number[]; rest?: readonly Rescue[] }
 
 /** They decide the mission or save a life, and stay whatever else there is. */
 const FIRST: readonly HintKind[] = ['wins', 'home', 'ward', 'falls'];
@@ -28,6 +28,8 @@ const WALKS: readonly HintKind[] = ['chest', 'toChest', 'toLamp', 'health', 'rin
 const [LOOKS, LESS, BLOWS] = [8, 15, 10];
 /** So many first orders are tried with so many pairs of them, where one alone does not save somebody. */
 const [FIRSTS, PAIRS] = [10, 1500];
+/** So many orders of others are tried for whoever still falls after the one that is spoken of. */
+const SECONDS = 20;
 
 /** What there is to say on this board, as an order to say it of. Nothing if it is best to end the turn. `told`: who has been told already that they get hurt where they stand. */
 export function* leading(b: Battle, heeds?: Heeds, told?: readonly Told[]): Generator<undefined, Lead | null> {
@@ -48,7 +50,7 @@ export function* leading(b: Battle, heeds?: Heeds, told?: readonly Told[]): Gene
   const lost = guarded === undefined ? victims : [guarded];
   const isLost = lost.length > 0 && !all.some((note) => lost.some((i) => note.left[i]! > 0));
   const first = idea && hintOf(b, idea.does);
-  if (first && FIRST.includes(first.kind) && !(isLost && first.kind === 'falls')) return tidy(b, idea, first, notes);
+  if (first && FIRST.includes(first.kind) && !(isLost && first.kind === 'falls')) return yield* besides(b, tidy(b, idea, first, notes), ours, notes);
   // Nobody can prevent it alone.
   const joint = isLost ? yield* together(b, lost.map((i) => ours[i]!.id), idea, all, heeds) : null;
   if (joint) return joint;
@@ -57,12 +59,46 @@ export function* leading(b: Battle, heeds?: Heeds, told?: readonly Told[]): Gene
   const pick = (known?: readonly Told[]): Generator<undefined, Idea | null> => choose(b, idea, ours, notes, known);
   const found = yield* pick(told);
   // With nothing else to say, it is said once more.
-  return found || !told?.length ? found : yield* pick();
+  const lead = found || !told?.length ? found : yield* pick();
+  return lead && (yield* besides(b, lead, ours, notes));
+}
+
+/** Where several people fall and this order saves only some of them, who can save another one after it. All of it together holds, and nobody else falls for it. */
+function* besides(b: Battle, lead: Idea, ours: readonly { id: number; side?: string }[], [idle, ...all]: readonly Note[]): Generator<undefined, Lead> {
+  const lost = ours.filter(({ side }, i) => side !== undefined && idle!.left[i]! <= 0).map(({ id }) => id);
+  const there = (night: Battle): number[] => ours.filter(({ id }) => unitById(night, id) !== undefined || (wardOf(night)?.id === id && (wardOf(night)?.hp ?? 0) > 0)).map(({ id }) => id);
+  let now = after(b, lead.does);
+  if (lost.length < 2 || now.result !== 'playing') return lead;
+  let safe = there(dusk(now));
+  if (!lost.some((id) => safe.includes(id))) return lead;
+  const rest: Rescue[] = [];
+  const busy = new Set([lead.id]);
+  for (const whom of lost) {
+    if (safe.includes(whom)) continue;
+    const i = ours.findIndex(({ id }) => id === whom);
+    for (const { id, does } of all.filter((note) => !busy.has(note.id) && note.left[i]! > 0).sort((one, two) => two.score - one.score).slice(0, SECONDS)) {
+      yield;
+      let then = now;
+      const goes = does.every((command) => {
+        if (then.result !== 'playing' || !allowed(then, command)) return false;
+        then = run(then, command).battle;
+        return true;
+      });
+      if (!goes || then.result !== 'playing') continue;
+      const left = there(dusk(then));
+      if (!left.includes(whom) || !safe.every((one) => left.includes(one))) continue;
+      rest.push({ who: id, whom });
+      busy.add(id);
+      [now, safe] = [then, left];
+      break;
+    }
+  }
+  return rest.length > 0 ? { ...lead, rest } : lead;
 }
 
 /** The hint for what has been found. Whoever has heard already where they stand badly only hears it again where there is nothing else to say of this order. */
-export const hintFor = (b: Battle, { does, with: others }: Lead, haven?: Haven): Hint => {
-  const aside = others ? { with: others } : {};
+export const hintFor = (b: Battle, { does, with: others, rest }: Lead, haven?: Haven): Hint => {
+  const aside = { ...(others ? { with: others } : {}), ...(rest ? { rest } : {}) };
   const told = b.shown?.turn === b.turn ? b.shown.told : undefined;
   const hint = hintOf(b, does, haven, { ...aside, ...(told ? { told } : {}) });
   return told && hint.kind === 'place' ? hintOf(b, does, haven, aside) : hint;

@@ -7,7 +7,7 @@ import type { AttackId } from './game/attacks';
 import { allowed, floodRow, puller, run, SEA_DAMAGE } from './game/battle';
 import { at, attackOf, blockAt, cellsOf, covered, floods, goalLamps, isAid, isLit, lampsBy, lightOf, pumpBy, reachable, struck, targets, terrain, unitAt, unitById, wardOf, inside, walkable } from './game/board';
 import type { GiftId } from './game/gifts';
-import { about, aboutThem, aboutTilt, blasts, carried, chestNews, forgotten, growthNews, crossed, crossText, fading, furyNews, hunted, huntersOf, fallNews, idle, inVain, isMarked, lampNews, LESSONS, lessonText, nearsHalf, parting, reasons, redCells, renew, roughNews, snuffed, sumUp, toll, waves, type Lesson, type Snuffed } from './lessons';
+import { about, aboutThem, aboutTilt, blasts, carried, chestNews, forgotten, growthNews, crossed, crossText, fading, furyNews, hunted, huntersOf, fallNews, idle, inVain, isMarked, lampNews, LESSONS, lessonText, nearsHalf, parting, reasons, redCells, renew, roughNews, snuffed, struckNews, sumUp, toll, waves, type Lesson, type Snuffed } from './lessons';
 import { doomed, laneCells, namesLane } from './barrels';
 import { costsOf, darkened, foretell, halvedBy, halvedInHand, type Costs } from './foretell';
 import { taskOf, whyLost, type Dared } from './game/dares';
@@ -1139,6 +1139,11 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     return { title: `${step}${title}`, text: [end, text, said.slice(end.length).trim()].filter(Boolean).join(' '), picture };
   }
 
+  /** Starting again would lose something that cannot be had back with a tap: a turn, or an order that no step back undoes. */
+  get atStake(): boolean {
+    return this.battle.result === 'playing' && (this.battle.turn > 1 || (this.undos[0] ?? this.battle) !== this.turns[0]);
+  }
+
   private describe(command: Command): { title: string; text: string } {
     if (command.do === 'end') {
       const doomed = this.crew().filter(({ id }) => this.forecast.get(id)?.dies);
@@ -1877,7 +1882,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
       this.pending = null;
       this.looked = null;
       this.far = sore.id;
-      this.read = { title: `${CREW[sore.kind as CrewKind].name}.`, text: t('Too far for the bandage.') };
+      this.read = { title: `${CREW[sore.kind as CrewKind].name}.`, text: t('Too far for the bandage. One has to stand right beside, not diagonally.') };
       this.refresh();
       return;
     }
@@ -2301,10 +2306,10 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
 
   /** Whom of the others a blow will now cost more than before this walk. */
   private redirected(before: Battle, battle: Battle, walker: number): { battle: Battle; title: string; text: string; struck: ReadonlySet<number> } | null {
-    const [was, will] = [this.outlook(before).coming, this.outlook(battle).coming];
+    const [{ coming: was }, { coming: will, events }] = [this.outlook(before), this.outlook(battle)];
     const hit = this.crew().filter(({ id }) => id !== walker && (will.get(id)?.loss ?? 0) > (was.get(id)?.loss ?? 0));
-    const names = hit.map(({ kind }) => CREW[kind as CrewKind].name);
-    return names.length === 0 ? null : { battle, title: '', text: `<i class="harm">${t(names.length > 1 ? 'Now the blow hits {names}.|several' : 'Now the blow hits {names}.', { names: listed(names) })}</i>`, struck: new Set(hit.map(({ id }) => id)) };
+    const struck = hit.map((unit) => ({ unit, dies: will.get(unit.id)?.dies === true }));
+    return hit.length === 0 ? null : { battle, title: '', text: `<i class="harm">${struckNews(battle, events, struck)}</i>`, struck: new Set(hit.map(({ id }) => id)) };
   }
 
   /** The drill would have run into a barrel, and after this walk it does not. It never turns: somebody stands in its way, or nobody draws it any further. */

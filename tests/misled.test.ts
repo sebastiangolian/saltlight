@@ -4,7 +4,7 @@ import { at } from '../src/game/board';
 import { HELPS } from '../src/game/helps';
 import { FOE_KINDS } from '../src/game/kinds';
 import type { Battle } from '../src/game/state';
-import { about, LESSONS } from '../src/lessons';
+import { about, LESSONS, struckNews } from '../src/lessons';
 import { Play } from '../src/play';
 import { declare, find, scene } from './helpers';
 import { table, type Inside } from './table';
@@ -145,7 +145,7 @@ describe('a bandage that does not get there', () => {
     play.choose('patch');
     play.point({ x: 3, y: 0 }, null);
     expect(play.selected).toBe(find(b, 'juno').id);
-    expect(play.shown.hint).toMatchObject({ title: 'Rook.', text: 'Too far for the bandage.' });
+    expect(play.shown.hint).toMatchObject({ title: 'Rook.', text: 'Too far for the bandage. One has to stand right beside, not diagonally.' });
     play.point({ x: 3, y: 0 }, null);
     expect(play.selected).toBe(find(b, 'rook').id);
   });
@@ -177,6 +177,22 @@ describe('a walk that puts a blow on somebody else', () => {
     expect(play.shown.hint?.text).not.toContain('Now the blow');
   });
 
+  it('says who falls by it, and by what', async () => {
+    const play = row();
+    find(play.battle, 'rook').hp = 1;
+    await walk(play, 'mara', 1, 0);
+    expect(play.shown.hint?.text).toMatch(/^<i class="harm">Now Rook will fall: Brine spit \d\.<\/i>$/);
+  });
+
+  it('tells those who fall apart from those who are only hit', () => {
+    const b = declare(scene(['.......', 'wMR....', '...J...']), 'wheeze', 'spit', { dir: 1 });
+    const [rook, juno] = [find(b, 'rook'), find(b, 'juno')];
+    const struck = (...dies: boolean[]): string => struckNews(b, [], [rook, juno].map((unit, i) => ({ unit, dies: dies[i]! })));
+    expect(struck(false, false)).toBe('Now the blow hits Rook and Juno.');
+    expect(struck(false, true)).toBe('Now Juno will fall. Now the blow hits Rook.');
+    expect(struck(true, true)).toBe('Now Rook and Juno will fall.');
+  });
+
   it('is not hidden by what was being explained', async () => {
     const play = row();
     Object.assign(play, { lesson: 'Something to learn.' });
@@ -188,6 +204,32 @@ describe('a walk that puts a blow on somebody else', () => {
     const play = row();
     await walk(play, 'rook', 3, 2);
     expect(play.shown.hint?.text).not.toContain('Now the blow');
+  });
+});
+
+describe('what would be lost by starting again', () => {
+  const stake = (play: Inside): boolean => (play as unknown as Play).atStake;
+
+  it('is nothing while every order can be taken back', async () => {
+    const play = walking(scene(['.......', '.M.R..s', '.......']));
+    expect(stake(play)).toBe(false);
+    await walk(play, 'mara', 1, 0);
+    await walk(play, 'rook', 3, 0);
+    expect(stake(play)).toBe(false);
+    play.undo();
+    expect(stake(play)).toBe(false);
+  });
+
+  it('is a blow, also with a walk after it, a turn, and nothing when it is decided', async () => {
+    const play = walking(scene(['.......', 'sM.R...', '.......']));
+    await play.send({ do: 'attack', id: find(play.battle, 'mara').id, attack: 'hook', at: { x: 0, y: 1 } });
+    expect(stake(play)).toBe(true);
+    await walk(play, 'rook', 3, 0);
+    expect(stake(play)).toBe(true);
+    play.battle = { ...play.battle, result: 'lost' };
+    expect(stake(play)).toBe(false);
+    const later = walking({ ...scene(['.......', '.M.R..s', '.......']), turn: 2 });
+    expect(stake(later)).toBe(true);
   });
 });
 

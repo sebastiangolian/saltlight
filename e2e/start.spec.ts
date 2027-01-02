@@ -378,6 +378,53 @@ test('a battle that was left does not come back', async ({ page }) => {
   await expect(page.locator('.goal')).toContainText('Turn 1');
 });
 
+test('a battle under way is not lost to one tap', async ({ page }) => {
+  await open(page);
+  await newGame(page);
+  const again = page.getByRole('button', { name: 'Start this mission again' });
+  const question = 'Are you sure? This battle will be lost.';
+  const pause = async (): Promise<void> => {
+    await page.getByRole('button', { name: 'Pause' }).tap();
+    await expect(again).not.toContainText(question);
+  };
+  const turn = () => page.evaluate(() => window.app.play!.battle.turn);
+  // A step can be taken back, so there is nothing to ask.
+  await page.evaluate(() => { const play = window.app.play!; const { id, x, y } = play.battle.units.find(({ kind }) => kind === 'mara')!; void play.send({ do: 'move', id, to: { x, y: y - 1 } }); });
+  await settled(page);
+  await pause();
+  await again.tap();
+  await settled(page);
+  await expect(page.locator('.screens.open')).toHaveCount(0);
+
+  await page.evaluate(() => void window.app.play!.send({ do: 'end' }));
+  await settled(page);
+  expect(await turn()).toBe(2);
+  await pause();
+  const before = (await again.boundingBox())!;
+  // Also a finger that taps twice only asks.
+  await again.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect(again).toContainText(question);
+  await expect(page.locator('.screens [role=status]')).toHaveText(question);
+  const after = (await again.boundingBox())!;
+  expect(Math.abs(after.y + after.height / 2 - before.y - before.height / 2)).toBeLessThan(before.height / 2);
+  await page.getByRole('button', { name: 'Continue' }).tap();
+  expect(await turn()).toBe(2);
+
+  // With keys: the first one asks, and holding it down is no answer.
+  await pause();
+  await again.focus();
+  for (let n = 0; n < 12; n++) {
+    await page.keyboard.down('Enter');
+    await page.waitForTimeout(60);
+  }
+  await page.keyboard.up('Enter');
+  await expect(again).toContainText(question);
+  expect(await turn()).toBe(2);
+  await expect(again).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(turn, { timeout: 60_000 }).toBe(1);
+});
+
 test('a night watch and a mission are kept side by side', async ({ page }) => {
   await open(page, veteran());
   await go(page, 'The Raking Floors');
