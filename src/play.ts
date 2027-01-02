@@ -7,7 +7,7 @@ import type { AttackId } from './game/attacks';
 import { allowed, floodRow, puller, run, SEA_DAMAGE } from './game/battle';
 import { at, attackOf, blockAt, cellsOf, covered, floods, goalLamps, isAid, isLit, lampsBy, lightOf, pumpBy, reachable, struck, targets, terrain, unitAt, unitById, wardOf, inside, walkable } from './game/board';
 import type { GiftId } from './game/gifts';
-import { about, aboutThem, aboutTilt, blasts, carried, chestNews, forgotten, growthNews, crossed, crossText, furyNews, hunted, huntersOf, fallNews, idle, inVain, isMarked, lampNews, LESSONS, lessonText, nearsHalf, parting, reasons, redCells, renew, roughNews, snuffed, sumUp, toll, waves, type Lesson } from './lessons';
+import { about, aboutThem, aboutTilt, blasts, carried, chestNews, forgotten, growthNews, crossed, crossText, fading, furyNews, hunted, huntersOf, fallNews, idle, inVain, isMarked, lampNews, LESSONS, lessonText, nearsHalf, parting, reasons, redCells, renew, roughNews, snuffed, sumUp, toll, waves, type Lesson, type Snuffed } from './lessons';
 import { doomed, laneCells, namesLane } from './barrels';
 import { costsOf, darkened, foretell, halvedBy, halvedInHand, type Costs } from './foretell';
 import { taskOf, whyLost, type Dared } from './game/dares';
@@ -276,6 +276,8 @@ export class Play {
   /** Who of the crew will fall when the turn ends, or what they guard will break: as everybody stands, or after the attack in hand. */
   private falls: ReadonlySet<number> = NOBODY;
   private fells: ReadonlySet<number> = NOBODY;
+  /** The lamps that will go out when the turn ends: as everybody stands, or after what is being aimed or shown. */
+  private fades: ReadonlySet<number> = NOBODY;
   /** The creatures that whoever is chosen can strike from where they stand. */
   private reached: ReadonlySet<number> = NOBODY;
   /** The creatures that the chosen attack can reach. */
@@ -583,7 +585,7 @@ export class Play {
     this.forecast = new Map();
     this.half = NOBODY;
     this.within = NOBODY;
-    this.falls = this.fells = this.reached = NOBODY;
+    this.falls = this.fells = this.fades = this.reached = NOBODY;
     if (!this.busy && !this.over) {
       const coming = this.foresee();
       Object.assign(marks, redCells(battle, this.ahead, this.looked === this.fresh ? null : this.looked));
@@ -626,6 +628,7 @@ export class Play {
         this.falls = this.doomedBy(this.showing ? this.does : [this.pending]);
         this.fells = this.goneFrom(run(battle, this.pending).battle);
       } else this.falls = new Set([...this.forecast].flatMap(([id, { dies }]) => (dies && unitById(battle, id)?.side !== 'foe' ? [id] : [])));
+      this.fades = fading(battle, !this.pending || this.pending.do === 'end' ? [] : this.showing ? this.does : [this.pending]);
       if (unit && !unit.acted) this.reached = new Set(unit.attacks.filter((id) => unit.charges[id] !== 0 && attackOf(unit, id).damage > 0).flatMap((id) => [...targets(battle, unit, id).flatMap((cell) => unitAt(battle, cell)?.id ?? []), ...throughBrine(battle, unit, id).keys()]));
       const looked = this.looked === null ? undefined : unitById(battle, this.looked);
       if (!this.pending && ((looked && !this.attack) || (this.darkness && this.lesson !== null))) {
@@ -961,7 +964,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     if (this.thought?.told) hint = { title: '', text: t('Let us think…') };
     if (this.tip !== null && hint?.text === this.tip) this.tipping = true;
     this.behold(hint?.text ?? '');
-    return { battle, lit: this.burning ?? goalLamps(battle).filter(({ lit }) => lit).length, harm: this.harmed || null, spares: this.costs.spares, fatal: this.fatal, vain: this.vain, snuffs: this.snuffs, dare: this.dare, risk, par: this.options.par, selected: unit, attack: this.attack, hint, idea: this.thought ? 'thinks' : !this.asks ? null : this.lesson === t(IDEA.text) ? 'new' : 'waits', confirm, more: this.busy || this.over || !this.subject || (this.looked !== null && (this.more || this.fresh === this.looked)) ? null : this.unknown ? 'new' : 'known', behind: this.behind ? 'it' : this.besideNow?.to ? 'beside' : null, busy: this.busy || this.over, locked: this.over || (this.busy && this.theirs), canUndo: this.undos.length > 0, rewinds: this.rewinds, canRewind: this.battle !== this.turns[0], falls: this.falls, fells: this.fells, struck: this.struckNow, feelings: this.feelings(), done: this.done, sideways: this.stage.sideways };
+    return { battle, lit: this.burning ?? goalLamps(battle).filter(({ lit }) => lit).length, fades: goalLamps(battle).filter(({ id, lit }) => lit && this.fades.has(id)).length, harm: this.harmed || null, spares: this.costs.spares, fatal: this.fatal, vain: this.vain, snuffs: this.snuffs, dare: this.dare, risk, par: this.options.par, selected: unit, attack: this.attack, hint, idea: this.thought ? 'thinks' : !this.asks ? null : this.lesson === t(IDEA.text) ? 'new' : 'waits', confirm, more: this.busy || this.over || !this.subject || (this.looked !== null && (this.more || this.fresh === this.looked)) ? null : this.unknown ? 'new' : 'known', behind: this.behind ? 'it' : this.besideNow?.to ? 'beside' : null, busy: this.busy || this.over, locked: this.over || (this.busy && this.theirs), canUndo: this.undos.length > 0, rewinds: this.rewinds, canRewind: this.battle !== this.turns[0], falls: this.falls, fells: this.fells, struck: this.struckNow, feelings: this.feelings(), done: this.done, sideways: this.stage.sideways };
   }
 
   /** Keeps count of how long every text has been on the panel. */
@@ -2251,10 +2254,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
   private dims(before: Battle, battle: Battle): { battle: Battle; title: string; text: string } | null {
     if (battle.goal.kind !== 'lamps') return null;
     const goals = new Set(goalLamps(battle).map(({ id }) => id));
-    const out = (b: Battle): { id: number; by?: Unit | undefined }[] => {
-      const { events } = run(b, { do: 'end' });
-      return snuffed(b, events).flatMap(({ at: when, by }) => { const event = events[when]!; const id = event.t === 'prop' ? event.prop.id : event.t === 'gone' ? event.id : -1; return goals.has(id) ? [{ id, by }] : []; });
-    };
+    const out = (b: Battle): Snuffed[] => snuffed(b, run(b, { do: 'end' }).events).filter(({ id }) => goals.has(id));
     const known = new Set(out(before).map(({ id }) => id));
     const [fresh] = out(battle).filter(({ id }) => !known.has(id));
     return fresh ? { battle, title: '', text: fresh.by ? t('Now a lamp goes out: {name} hits it.', { name: FOES[fresh.by.kind as FoeKind].name }) : t('Now a lamp goes out when the turn ends.') } : null;
@@ -2446,7 +2446,7 @@ return { coming, events, swept, thrown: all, doomed: doomed(battle, events) };
     this.hud.hushed = this.blows && (this.busy || this.over);
     this.view.update(dt);
     this.reel?.update(dt);
-    this.hud.label(this.view.units.values(), this.battle.props, this.stage, this.busy ? new Map() : this.forecast, about, { chosen: this.busy ? null : this.selected, half: this.busy ? NOBODY : this.half, strange: this.busy || this.over ? NOBODY : this.strangers, spent: this.busy ? NOBODY : this.spent, within: this.within, focus: this.looked !== null && this.looked !== this.fresh, marks: this.busy ? [] : this.battle.marks, turn: this.battle.turn, doomed: this.busy ? NOBODY : this.doomed, falls: this.falls, struck: this.struckNow, roams: this.roams, reached: this.reached, meant: this.explaining ? this.meant : null, wet: this.busy || (this.pending && this.pending.do !== 'end') ? NOBODY : this.wet });
+    this.hud.label(this.view.units.values(), this.battle.props, this.stage, this.busy ? new Map() : this.forecast, about, { chosen: this.busy ? null : this.selected, half: this.busy ? NOBODY : this.half, strange: this.busy || this.over ? NOBODY : this.strangers, spent: this.busy ? NOBODY : this.spent, within: this.within, focus: this.looked !== null && this.looked !== this.fresh, marks: this.busy ? [] : this.battle.marks, turn: this.battle.turn, doomed: this.busy ? NOBODY : this.doomed, falls: this.falls, fades: this.fades, struck: this.struckNow, roams: this.roams, reached: this.reached, meant: this.explaining ? this.meant : null, wet: this.busy || (this.pending && this.pending.do !== 'end') ? NOBODY : this.wet });
   }
 
   /** For tests: the middle of a cell on the screen. */

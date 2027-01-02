@@ -173,4 +173,24 @@ describe('signs', () => {
     arrange([alone, stand(3, 1, 30, 14, [two()])], 390);
     expect(alone.tags[0]!.out).toBe(false);
   });
+
+  it('that belong to a light stand at the top of it, and leave the face of whoever stands beside it or behind it free', () => {
+    const lamp = (): Stand => {
+      const { face: _, ...rest } = stand(1, 1, 62, 30, [one(24, 24)]);
+      return { ...rest, face: null, high: true };
+    };
+    const alone = lamp();
+    arrange([alone], 390);
+    const own = boxOf(alone, alone.tags[0]!);
+    expect((own.top + own.bottom) / 2).toBeLessThan((alone.body.top + alone.body.bottom) / 2);
+    expect(own.bottom).toBeLessThan(alone.y);
+    const beside = lamp();
+    const others = [stand(1, 0, 46, 36, [one()], true), stand(0, 1, 46, 36, [one()], true), stand(2, 1, 30, 14, [two()])];
+    arrange([...others, beside], 390);
+    const sign = boxOf(beside, beside.tags[0]!);
+    for (const other of others) {
+      expect(touch(sign, other.face!)).toBe(false);
+      for (const tag of other.tags) expect(touch(sign, boxOf(other, tag))).toBe(false);
+    }
+  });
 });

@@ -7,7 +7,7 @@ import { heelIn } from '../game/battle';
 import { attackOf, cellOf, cellsOf, goalLamps, isLit, lightOf, shining, swims, terrain, wardOf } from '../game/board';
 import { FOES, PEOPLE, type CrewKind, type FoeKind } from '../game/kinds';
 import type { Battle, Event, Unit } from '../game/state';
-import { BoardView, indexes, LAMP_HEIGHT, Overlay, propView, release, type Marks, type PropView } from './board';
+import { BoardView, indexes, lampTop, Overlay, propView, release, type Marks, type PropView } from './board';
 import { Arrows, Frames, Halos } from './arrows';
 import { Effects } from './effects';
 import { crewFigure } from './figures/crew';
@@ -1347,7 +1347,7 @@ export class BattleView {
   /** Is this point of the screen on a lamp, from its foot to its light? Exactly there, or as near as a finger gets. */
   onLamp(lamp: Cell, x: number, y: number, exact: boolean): boolean {
     const foot = this.screen(lamp);
-    const top = this.stage.over(new Vector3(lamp.x, 0, lamp.y), (LAMP_HEIGHT * Math.cos(this.stage.pitch)) / Math.cos(PITCH), 0.16);
+    const top = lampTop(this.stage, lamp);
     const tall = Math.hypot(top.x - foot.x, top.y - foot.y);
     const along = Math.min(1, Math.max(0, ((x - foot.x) * (top.x - foot.x) + (y - foot.y) * (top.y - foot.y)) / Math.max(1, tall * tall)));
     return Math.hypot(x - foot.x - (top.x - foot.x) * along, y - foot.y - (top.y - foot.y) * along) < tall * (exact ? 0.2 : 0.3) + (exact ? 0 : 4);

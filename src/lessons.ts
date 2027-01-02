@@ -425,6 +425,8 @@ export const refilled = (unit: Unit, filled: readonly AttackId[]): string => {
 
 /** A lamp that has gone out in the creatures' turn: after which event, and through what. */
 export interface Snuffed {
+  /** The lamp. */
+  id: number;
   at: number;
   /** The creature that did it. */
   by?: Unit;
@@ -448,13 +450,13 @@ export const snuffed = (before: Battle, events: readonly Event[]): Snuffed[] => 
     else if (event.t === 'boom') booms.push(event.at);
     else if (event.t === 'hurt') hurt = known.get(event.id);
     // Only what the sea takes is gone. Everything else leaves a lamp where it was.
-    else if (event.t === 'gone' && lit.delete(event.id)) found.push({ at, what: 'sea' });
+    else if (event.t === 'gone' && lit.delete(event.id)) found.push({ id: event.id, at, what: 'sea' });
     if (event.t !== 'prop' || event.prop.kind !== 'lamp') continue;
     const { prop } = event;
     if (prop.lit) lit.add(prop.id);
     else if (lit.delete(prop.id)) {
       const by = attack?.hits.some((cell) => same(cell, prop)) ? known.get(attack.id) : booms.some((cell) => spread(cell, prop) <= 2) ? undefined : hurt && FOES[hurt.kind as FoeKind]?.douses ? hurt : undefined;
-      found.push({ at, ...(by ? { by, what: 'creature' } : { what: booms.some((cell) => spread(cell, prop) <= 2) ? 'explosion' : 'blow' }) });
+      found.push({ id: prop.id, at, ...(by ? { by, what: 'creature' } : { what: booms.some((cell) => spread(cell, prop) <= 2) ? 'explosion' : 'blow' }) });
     }
   }
   return found;
@@ -472,9 +474,18 @@ export const lampNews = (out: readonly Snuffed[]): string => {
   return new Set(out.map(({ by }) => by?.id)).size > 1 ? many(n, '', '{name}s put out {n} lamps.', { name: plural(name) }) : many(n, '{name} puts out a lamp.', '{name} puts out {n} lamps.', { name });
 };
 
+/** What goes out if the turn ends now. */
+const dusked = (b: Battle): Snuffed[] => (b.result === 'playing' ? snuffed(b, nightfall(b).events) : []);
 /** What puts out this lamp if the turn ends now. */
-const doom = (b: Battle, id: number): Snuffed | undefined => {
-  if (b.result !== 'playing') return undefined;
-  const { events } = nightfall(b);
-  return snuffed(b, events).find(({ at: when }) => { const event = events[when]!; return (event.t === 'prop' ? event.prop.id : event.t === 'gone' ? event.id : -1) === id; });
+const doom = (b: Battle, id: number): Snuffed | undefined => dusked(b).find((one) => one.id === id);
+
+/**
+ * The lamps that go out by the end of the turn, if these orders come first. One that the orders put out themselves is among them only
+ * if it was in danger before: it has not been saved. For any other the red cell and the button say it.
+ */
+export const fading = (b: Battle, orders: readonly Command[] = []): ReadonlySet<number> => {
+  const after = orders.reduce((now, command) => run(now, command).battle, b);
+  const out = new Set(dusked(after).map(({ id }) => id));
+  if (orders.length > 0) for (const { id } of dusked(b)) if (!after.props.some((prop) => prop.id === id && prop.lit)) out.add(id);
+  return out;
 };

@@ -1,4 +1,4 @@
-import { AdditiveBlending, BufferGeometry, CanvasTexture, Color, DoubleSide, Float32BufferAttribute, Group, Mesh, PlaneGeometry, ShaderMaterial, Sprite, SpriteMaterial, type Material, type Object3D } from 'three';
+import { AdditiveBlending, BufferGeometry, CanvasTexture, Color, DoubleSide, Float32BufferAttribute, Group, Mesh, PlaneGeometry, ShaderMaterial, Sprite, SpriteMaterial, Vector3, type Material, type Object3D } from 'three';
 import { DIRS, step, type Cell } from '../core/grid';
 import { Random } from '../core/random';
 import { at, isAid, shining, terrain } from '../game/board';
@@ -12,6 +12,7 @@ import { inked, LIGHT, penned, shared, surface } from './materials';
 import { lookOf } from './landmarks';
 import { floor, frames, rail, rubble, surroundings, track, wall } from './scenery';
 import { Shapes, type Piece } from './shapes';
+import { PITCH, type Stage } from './stage';
 import type { Theme } from './themes';
 
 const waterMaterial = (color: number): ShaderMaterial =>
@@ -134,7 +135,9 @@ export interface PropView {
 }
 
 /** From the ground to the top of a lamp, as tall as it has to be to look right from above. */
-export const LAMP_HEIGHT = 1.55;
+const LAMP_HEIGHT = 1.55;
+/** That top on the screen. */
+export const lampTop = (stage: Stage, { x, y }: Cell): { x: number; y: number } => stage.over(new Vector3(x, 0, y), (LAMP_HEIGHT * Math.cos(stage.pitch)) / Math.cos(PITCH), 0.16);
 
 /** Frees what the graphics card holds for everything under an object. */
 export const release = (root: Object3D): void =>

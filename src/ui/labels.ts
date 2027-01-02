@@ -39,6 +39,8 @@ export interface Stand {
   face: Box | null;
   /** What the crew is about to lose gets its place before everything else. */
   first: boolean;
+  /** Its signs belong near the top and not at the foot. */
+  high?: boolean;
   tags: readonly Tag[];
   pin?: Pin;
 }
@@ -119,7 +121,7 @@ export const arrange = (stands: readonly Stand[], wide: number, stays: (i: numbe
     hold(one, one.pin);
   }
   const place = (i: number, tag: Tag): number => {
-    const { x, y, across, deep, body, face, tags } = stands[i]!;
+    const { x, y, across, deep, body, face, high: aloft, tags } = stands[i]!;
     // Everything about one creature hangs together.
     const [near] = tags[0] === tag ? [] : [boxOf(stands[i]!, tags[0]!)];
     const [low, high] = [y + deep, Math.min(body.top, y - deep)];
@@ -131,7 +133,7 @@ export const arrange = (stands: readonly Stand[], wide: number, stays: (i: numbe
     for (const [way, { w, h }] of sizes(tag).entries()) for (let row = 0; row < ROWS; row++) for (const [column, [part, over]] of COLUMNS.entries()) {
       const spot = (way * ROWS + row) * COLUMNS.length + column;
       const up = row / HEAD;
-      let cost = up * 0.35 + way * 0.1 + Math.abs(over) * 0.8 + (tag.spot === spot ? -0.25 : 0);
+      let cost = (aloft ? Math.abs(0.875 - up) : up) * 0.35 + way * 0.1 + Math.abs(over) * 0.8 + (tag.spot === spot ? -0.25 : 0);
       // Everything below only makes it worse.
       if (cost >= least) continue;
       const left = x - across + part * (across * 2 - w) + over * across;

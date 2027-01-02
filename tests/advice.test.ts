@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Random } from '../src/core/random';
 import { ADVICE, adviceOn, heeding, pointedAt } from '../src/game/advice';
-import { run } from '../src/game/battle';
+import { allowed, run } from '../src/game/battle';
 import { terrain } from '../src/game/board';
 import { App } from '../src/app';
 import { crewFor, newCampaign, type Campaign } from '../src/game/campaign';
@@ -9,7 +9,7 @@ import { DARES, taken } from '../src/game/dares';
 import { ALL_MISSIONS, missionById } from '../src/game/missions';
 import { createBattle, recruit } from '../src/game/setup';
 import type { Battle } from '../src/game/state';
-import { about, lampNews, snuffed } from '../src/lessons';
+import { about, fading, lampNews, snuffed } from '../src/lessons';
 import { loadBattle, saveBattle } from '../src/store';
 import { playBattle } from './bot';
 import { HASTY } from './heeds';
@@ -116,5 +116,42 @@ describe('a lamp that goes out in the turn of the creatures', () => {
   it('names the creature everybody has seen, not where it stood', () => {
     const b = declare(scene(['L....', 'k....', '....M']), 'wickeater', 'snuff', { dir: 0 });
     expect(snuffed(b, run(b, { do: 'end' }).events)[0]).toMatchObject({ what: 'creature', by: { id: find(b, 'wickeater').id } });
+  });
+
+  it('is known before the turn ends, and after an order as it will be then', () => {
+    const b = declare(scene(['L...L', 'k....', 'R....', '....M']), 'wickeater', 'snuff', { dir: 0 });
+    const [near, far] = b.props.map(({ id }) => id);
+    expect([...fading(b)]).toEqual([near]);
+    // Nothing is in danger that nobody aims at, and nothing that is dark already.
+    expect(far).toBeDefined();
+    expect([...fading(scene(['M....', 'l....']))]).toEqual([]);
+    // A step that changes nothing leaves it in danger. The blow that fells the creature saves it.
+    const mara = find(b, 'mara');
+    expect([...fading(b, [{ do: 'move', id: mara.id, to: { x: 3, y: 3 } }])]).toEqual([near]);
+    const weak = { ...b, units: b.units.map((one) => (one.side === 'foe' ? { ...one, hp: 1 } : one)) };
+    const rook = find(weak, 'rook');
+    const blow = { do: 'attack', id: rook.id, attack: 'rivet', at: { x: 0, y: 1 } } as const;
+    expect(allowed(weak, blow)).toBe(true);
+    expect([...fading(weak, [blow])]).toEqual([]);
+  });
+
+  it('is not saved by an order that puts it out itself', () => {
+    // The barrel beside the lamp blows up at once, and with it the lamp goes out that the Wick-eater is after.
+    const b = declare(scene(['Lo..R', 'k....', '....M']), 'wickeater', 'snuff', { dir: 0 });
+    const blow = { do: 'attack', id: find(b, 'rook').id, attack: 'rivet', at: { x: 1, y: 0 } } as const;
+    expect(allowed(b, blow)).toBe(true);
+    const after = run(b, blow).battle;
+    expect(after.props.find(({ kind }) => kind === 'lamp')!.lit).toBe(false);
+    expect([...fading(b, [blow])]).toEqual([...fading(b)]);
+    expect(fading(b).size).toBe(1);
+    // Where nobody was after it, the red cell and the button say what the order does.
+    const calm = { ...b, units: b.units.filter(({ side }) => side === 'crew') };
+    expect(fading(calm, [blow]).size).toBe(0);
+  });
+
+  it('comes with the sea, and no more once the battle is decided', () => {
+    const b = scene(['M....', '.....', 'L.l..'], { flood: 1 });
+    expect(fading(b).size).toBe(1);
+    expect(fading({ ...b, result: 'won' }).size).toBe(0);
   });
 });

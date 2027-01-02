@@ -14,6 +14,7 @@ import type { Feeling } from '../game/missions';
 import type { Battle, Mark, Prop, Unit } from '../game/state';
 import { portrait } from '../render/portraits';
 import type { Free, Stage } from '../render/stage';
+import { lampTop } from '../render/board';
 import type { UnitView } from '../render/view';
 import { drawn } from './drawn';
 import { spot, type Box, type Seen } from './balloon';
@@ -51,6 +52,8 @@ export interface HudState {
   idea: 'waits' | 'new' | 'thinks' | null;
   /** How many of the lamps that are the goal burn, as far as it has been shown. */
   lit: number;
+  /** How many of them burn now and will go out when the turn ends. */
+  fades: number;
   confirm: string | null;
   /** What is being aimed puts out a lamp that counts. */
   snuffs: boolean;
@@ -362,7 +365,7 @@ export class Hud {
 
   draw(state: HudState): void {
     const { battle, selected, attack, hint, confirm, busy, locked } = state;
-    const key = JSON.stringify([battle.turn, battle.salvage, battle.props.length, battle.units.filter((unit) => unit.side === 'crew'), goalText(battle, state.lit), selected?.id, attack, hint, state.idea, confirm, state.more, state.behind, busy, locked, state.canUndo, state.rewinds, state.canRewind, state.feelings, [...state.falls], [...state.fells], [...state.struck], state.done, state.sideways, state.dare, state.risk]);
+    const key = JSON.stringify([battle.turn, battle.salvage, battle.props.length, battle.units.filter((unit) => unit.side === 'crew'), goalText(battle, state.lit), state.fades, selected?.id, attack, hint, state.idea, confirm, state.more, state.behind, busy, locked, state.canUndo, state.rewinds, state.canRewind, state.feelings, [...state.falls], [...state.fells], [...state.struck], state.done, state.sideways, state.dare, state.risk]);
     if (key === this.old) return;
     this.old = key;
     this.refused.textContent = '';
@@ -386,7 +389,9 @@ export class Hud {
     // The line is written again for every tap. That must not cut short what shows that the number has changed, nor begin it again.
     const since = this.swing ? performance.now() - this.swing.at : SWING;
     const count = goal.kind === 'lamps' && since < SWING ? goalText(battle, state.lit).slice(3) : null;
-    this.turn.innerHTML = `${words}${star}`.split(' · ').map((part) => (part === count ? `<span class="${this.swing!.way}" style="animation-delay:-${Math.round(since)}ms">${part}</span>` : `<span>${part}</span>`)).join('<i class="dot">\u00a0· </i>');
+    const burn = goal.kind === 'lamps' && state.fades > 0 ? goalText(battle, state.lit).slice(3) : null;
+    const fades = ` <i class="fades" role="img" aria-label="${many(state.fades, 'a lamp goes out when the turn ends', '{n} lamps go out when the turn ends')}">${ICONS.snuff}${safe(state.fades)}</i>`;
+    this.turn.innerHTML = `${words}${star}`.split(' · ').map((part) => `<span>${part === count ? `<span class="${this.swing!.way}" style="animation-delay:-${Math.round(since)}ms">${part}</span>` : part}${part === burn ? fades : ''}</span>`).join('<i class="dot">\u00a0· </i>');
     this.trimDots();
 
     const ship = tilt(battle, state.sideways);
@@ -461,6 +466,15 @@ export class Hud {
   /** Between two lines there is no dot: at the end of one it looks as if something were missing. It keeps its place, so nothing else moves. */
   private trimDots(): void {
     if (!this.turn.isConnected) return;
+    // The sign of the lamps that go out comes and goes with every order. Where it would take a line of its own, only a screen reader has it.
+    const fades = this.turn.querySelector('.fades');
+    if (fades) {
+      const line = this.turn.parentElement!;
+      fades.classList.add('heard');
+      const without = line.offsetHeight;
+      fades.classList.remove('heard');
+      fades.classList.toggle('heard', line.offsetHeight > without + 6);
+    }
     for (const dot of this.turn.querySelectorAll<HTMLElement>('.dot')) {
       const [before, after] = [dot.previousElementSibling!.getBoundingClientRect(), dot.nextElementSibling!.getBoundingClientRect()];
       dot.style.visibility = after.top >= before.bottom - before.height / 2 ? 'hidden' : '';
@@ -522,7 +536,7 @@ export class Hud {
   }
 
   /** Health and intentions of everybody, each in the own cell. */
-  label(views: Iterable<UnitView>, props: readonly Prop[], stage: Stage, forecast: Map<number, Forecast>, marked: number | null, { chosen, half, strange, spent, within, focus, marks, turn, doomed, wet, falls, struck, roams, meant, reached }: { chosen: number | null; half: ReadonlySet<number>; strange: ReadonlySet<number>; spent: ReadonlySet<number>; within: ReadonlySet<number>; focus: boolean; marks: readonly Mark[]; turn: number; doomed: ReadonlySet<number>; wet: ReadonlySet<number>; falls: ReadonlySet<number>; struck: ReadonlySet<number>; roams: boolean; meant: number | null; reached: ReadonlySet<number> }): void {
+  label(views: Iterable<UnitView>, props: readonly Prop[], stage: Stage, forecast: Map<number, Forecast>, marked: number | null, { chosen, half, strange, spent, within, focus, marks, turn, doomed, wet, falls, fades, struck, roams, meant, reached }: { chosen: number | null; half: ReadonlySet<number>; strange: ReadonlySet<number>; spent: ReadonlySet<number>; within: ReadonlySet<number>; focus: boolean; marks: readonly Mark[]; turn: number; doomed: ReadonlySet<number>; wet: ReadonlySet<number>; falls: ReadonlySet<number>; fades: ReadonlySet<number>; struck: ReadonlySet<number>; roams: boolean; meant: number | null; reached: ReadonlySet<number> }): void {
     this.labels.classList.toggle('focus', focus);
     this.root.classList.toggle('sideways', stage.sideways);
     const seen = new Set<number>();
@@ -630,6 +644,15 @@ export class Hud {
       const { x, y } = stage.toScreen(new Vector3(prop.x, 0, prop.y));
       const { y: top } = stage.toScreen(new Vector3(prop.x, 0.95, prop.y));
       stands.push({ x, y, label, on: prop, across: cell / 2, deep: deep / 2 - 1, first: news !== '', tags: label.tags, ...(pin ? { pin } : {}), face: null, body: { left: x - cell * 0.36, right: x + cell * 0.36, top, bottom: y + deep * 0.15 } });
+    }
+    // A lamp that will go out: the sign takes the place of its light, so the cell at its foot stays free for what is painted there.
+    for (const lamp of props) {
+      if (!fades.has(lamp.id)) continue;
+      seen.add(lamp.id);
+      const label = this.written(lamp.id, 'lamp', signs('all', mark('snuff', ICONS.snuff)));
+      const { x, y } = stage.toScreen(new Vector3(lamp.x, 0, lamp.y));
+      const top = lampTop(stage, lamp);
+      stands.push({ x, y, label, on: lamp, across: cell / 2, deep: deep / 2 - 1, first: false, high: true, tags: label.tags, face: null, body: { left: top.x - cell * 0.3, right: top.x + cell * 0.3, top: top.y, bottom: y + deep * 0.15 } });
     }
     // The shadow of what is under a ring. It lies on the ground, so whoever stands there stands in front of it.
     for (const { x, y, foe } of marks) {

@@ -331,3 +331,57 @@ test('the red cross on a burning cell is seen as well as on any other', async ({
   await expect.poll(() => red(plain), slow).toBeGreaterThan(40);
   await expect.poll(() => red(burning), slow).toBeGreaterThan(whole * 0.75);
 });
+
+for (const [w, h] of [[412, 865], [320, 568], [740, 360]] as const) {
+  test(`a lamp that is about to go out wears a sign until somebody prevents it, at ${w}x${h}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await start(page, w, h);
+    await page.evaluate(() => {
+      const play = window.app.play!;
+      const { battle } = play;
+      const crew = battle.units.filter(({ side }) => side === 'crew');
+      const foe = battle.units.find(({ kind }) => kind === 'wickeater')!;
+      const place: Record<string, [number, number]> = { mara: [4, 3], rook: [2, 4], juno: [3, 5] };
+      const lamps = battle.props.filter(({ kind }) => kind === 'lamp');
+      // The Wick-eater is behind the lamp, two people are beside it and in front of it, and Mara can strike.
+      play.battle = {
+        ...battle, marks: [], waves: { 9: ['shuck'] }, terrain: battle.terrain.map(() => 'floor' as const), fire: battle.fire.map(() => 0),
+        props: [{ ...lamps[0]!, x: 3, y: 4, lit: true }, { ...lamps[1]!, x: 0, y: 1, lit: true }, { ...lamps[2]!, x: 6, y: 1, lit: false }, { ...lamps[3]!, x: 0, y: 7, lit: false }],
+        units: [...crew.map((one) => ({ ...one, x: place[one.kind]![0], y: place[one.kind]![1], moved: false, acted: false })), { ...foe, id: 901, x: 3, y: 3, hp: 1, intents: [{ attack: 'snuff' as const, aim: { dir: 2 as const } }] }],
+      };
+      play.view.show(play.battle);
+      play.select(crew.find(({ kind }) => kind === 'mara')!.id);
+    });
+    const sign = page.locator('.label.lamp .snuff');
+    await expect(sign).toHaveCount(1, slow);
+    const look = () => page.evaluate(() => {
+      const canvas = document.querySelector('canvas')!.getBoundingClientRect();
+      const play = window.app.play!;
+      const { left, right, top, bottom, width } = document.querySelector('.label.lamp .snuff')!.getBoundingClientRect();
+      const others = [...document.querySelectorAll('.label .signs b:not(.snuff)')].map((one) => one.getBoundingClientRect());
+      const [foot, next] = [play.screen({ x: 3, y: 4 }), play.screen({ x: 4, y: 4 })];
+      return {
+        width, covered: others.filter((one) => one.left < right - 2 && one.right > left + 2 && one.top < bottom - 2 && one.bottom > top + 2).length,
+        // In cells, from the foot of the lamp.
+        beside: Math.abs((left + right) / 2 - canvas.left - foot.x) / Math.hypot(next.x - foot.x, next.y - foot.y), above: canvas.top + foot.y - (top + bottom) / 2, line: document.querySelector<HTMLElement>('.goal')!.offsetHeight,
+      };
+    });
+    await expect.poll(async () => (await look()).covered, slow).toBe(0);
+    const seen = await look();
+    expect(seen.width).toBeGreaterThanOrEqual(16);
+    expect(seen.beside).toBeLessThan(0.75);
+    expect(seen.above).toBeGreaterThan(0);
+    // The head line says how many, at least to a screen reader, and never takes a line more for it.
+    const many = page.getByRole('img', { name: 'a lamp goes out when the turn ends' });
+    await expect(many).toHaveCount(1);
+    if (w === 412) expect((await many.boundingBox())!.width).toBeGreaterThan(20);
+    await page.evaluate(() => window.app.play!.choose('hook'));
+    await tapCell(page, 3, 3);
+    await expect(page.locator('.yes')).toBeVisible(slow);
+    await expect(sign).toHaveCount(0, slow);
+    await expect(many).toHaveCount(0);
+    expect(await page.evaluate(() => document.querySelector<HTMLElement>('.goal')!.offsetHeight)).toBe(seen.line);
+    await page.evaluate(() => window.app.play!.cancel());
+    await expect(sign).toHaveCount(1, slow);
+  });
+}
