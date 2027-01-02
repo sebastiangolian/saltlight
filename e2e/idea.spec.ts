@@ -133,10 +133,16 @@ test('soles that creatures shut the way to are fainter, and the first tap on the
 test('the whole move is there once a turn, the hint always, and two quick taps are no yes', async ({ page }) => {
   await open(page, third());
   await go(page, 'The Infirmary');
-  // Once for the hint, and once more for the move.
+  // Once for the hint, once more for its second step if it has one, and then for the move.
   await page.keyboard.press('h');
   await expect(unveil(page)).toBeVisible(slow);
+  const more = (await bulb(page).textContent())!.trim() === 'How?';
   await page.keyboard.press('h');
+  if (more) {
+    await expect(bulb(page)).toHaveText('Hint');
+    await expect(unveil(page)).toBeVisible();
+    await page.keyboard.press('h');
+  }
   await expect(yes(page)).toBeVisible(slow);
   const before = await page.evaluate(() => {
     const play = window.app.play!;
@@ -279,7 +285,15 @@ test('it leads the eye: one sentence, two rings of light, and no yes', async ({ 
   // As often as one asks, and with the keyboard as well.
   const rings = () => page.evaluate(() => (window.app.play!.view as unknown as { halos: { root: { children: unknown[] } } }).halos.root.children.length);
   expect(await rings()).toBe(2);
+  // Once more about the same board: what kind of help it is, with the button saying so before. And then the first again.
+  await expect(bulb(page)).toHaveText('How?');
+  const box = (await bulb(page).boundingBox())!;
+  expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
   await page.keyboard.press('h');
+  await expect(hint).toContainText('First a few steps, then a blow from close up.', slow);
+  await expect(bulb(page)).toHaveText('Hint');
+  expect(await rings()).toBe(2);
+  await bulb(page).tap();
   await expect(hint).toContainText('Shuck may fall this very turn. Let Mara try.', slow);
   expect(await pending(page)).toBeNull();
   // The next tap on the board puts it away, and on another board it says something about that.

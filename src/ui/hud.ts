@@ -49,7 +49,7 @@ export interface HudState {
   /** `closes` is for what can be put away with a cross, `moves` for what has the button that shows the whole order. */
   hint: { title: string; text: string; picture?: string; closes?: true; moves?: boolean } | null;
   /** The light bulb, if it is there: it waits, it has just been explained, or somebody is thinking. */
-  idea: 'waits' | 'new' | 'thinks' | null;
+  idea: 'waits' | 'new' | 'thinks' | 'more' | null;
   /** How many of the lamps that are the goal burn, as far as it has been shown. */
   lit: number;
   /** How many of them burn now and will go out when the turn ends. */
@@ -236,9 +236,11 @@ const goalText = (b: Battle, lit: number): string => {
   const left = units.filter(({ side }) => side === 'foe').length;
   const coming = stillToCome(b);
   if (coming?.n === 0) return ` · ${t('creatures: {n}', { n: left })}`;
+  // They are on their way, whether all of them get here or not.
+  const onTheWay = coming ? many(coming.n, 'creatures: {left}, {n} more on the way', 'creatures: {left}, {n} more on the way', { left }) : '';
   // Beside the flag of a dare there is less room, and none for a number that may not come true.
-  if (coming?.atMost) return ` · ${b.dare ? t('creatures: {n}+', { n: left }) : t('creatures: {left}, at most {n} more', { left, n: coming.n })}`;
-  if (coming) return ` · ${b.dare ? t('creatures: {n}+{more}', { n: left, more: coming.n }) : many(coming.n, 'creatures: {left}, {n} more to come', 'creatures: {left}, {n} more to come', { left })}`;
+  if (coming?.atMost) return ` · ${b.dare ? t('creatures: {n}+', { n: left }) : onTheWay}`;
+  if (coming) return ` · ${b.dare ? t('creatures: {n}+{more}', { n: left, more: coming.n }) : onTheWay}`;
   const more = b.marks.length > 0 || Object.keys(b.waves).some((turn) => Number(turn) > b.turn);
   return ` · ${more && b.dare ? t('creatures: {n}+', { n: left }) : more ? t('creatures: {n}, more to come', { n: left }) : t('creatures: {n}', { n: left })}`;
 };
@@ -424,7 +426,7 @@ export class Hud {
     const about = harm ? ` aria-label="${own}: ${harm}"` : state.snuffs ? ` aria-label="${t('{name}, puts out a lamp', { name: confirm ?? '' })}"` : state.vain ? ` aria-label="${t('{name}, hits nobody', { name: confirm ?? '' })}"` : '';
     const yes = confirm ? `<button type="button" class="yes ${state.snuffs || (state.harm && !state.spares) ? 'harm' : harm ? 'costs' : state.vain ? 'vain' : ''}${state.busy ? ' early' : ''}" data-do="confirm"${state.busy ? ' aria-disabled="true"' : ''}${about}>${harm || state.snuffs ? `<b>${harm ? (state.fatal ? ICONS.skull : ICONS.burst) : ICONS.lamp}${t('Go|do')}</b> <span>${harm || t('A lamp goes out|button')}</span>` : `${ICONS.check}<span>${confirm}</span>`}</button>` : '';
     const bulb = t('Hint: what matters most now');
-    const idea = state.idea ? `<button type="button" class="idea ${state.idea}" data-do="ask" aria-label="${bulb}" title="${bulb} (H)" aria-keyshortcuts="h" aria-busy="${state.idea === 'thinks'}">${ICONS.idea}<span>${t('Hint|button')}</span></button>` : '';
+    const idea = state.idea ? `<button type="button" class="idea ${state.idea}" data-do="ask" aria-label="${bulb}${state.idea === 'more' ? `. ${t('Once more: what kind of help')}` : ''}" title="${bulb} (H)" aria-keyshortcuts="h" aria-busy="${state.idea === 'thinks'}">${ICONS.idea}<span>${state.idea === 'more' ? t('How?|button') : t('Hint|button')}</span></button>` : '';
     // The light bulb is at the left end, far from where a yes comes up: a second tap in its place agrees to nothing.
     // They stand on the edge of the panel, where they take no room from the words, and far from the yes.
     const tabs = hint && (state.more || state.behind) ? `<div class="tabs">${state.more ? `<button type="button" class="more ${state.more}" data-do="more" aria-keyshortcuts="i"><span><i>i</i>${state.more === 'new' ? t('New: what is it?') : t('More|button')}</span></button>` : ''}${state.behind ? `<button type="button" class="behind" data-do="behind"><span>${ICONS.steps}${state.behind === 'beside' ? t('Stand beside it') : t('Walk behind it')}</span></button>` : ''}</div>` : '';
@@ -500,6 +502,8 @@ export class Hud {
     const over = (): boolean => words.scrollHeight > words.clientHeight + 1;
     this.hint.classList.add('wordy');
     if (over()) this.hint.classList.add('bare');
+    // What the board shows as well goes before who can do something about it.
+    if (over()) words.querySelector('.spare')?.remove();
     if (!over()) return;
     words.tabIndex = 0;
     // As long as something stands below the edge, one sees that it goes on.

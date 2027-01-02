@@ -1,7 +1,8 @@
 import { same, step, towards, walk, type Cell } from './core/grid';
 import { gender, many, t } from './core/lang';
 import type { AttackId } from './game/attacks';
-import { allowed, run } from './game/battle';
+import { lotOf } from './barrels';
+import { allowed, dusk, run } from './game/battle';
 import { attackOf, blockAt, cellsOf, closes, reachable, stride, targets, terrain, unitAt, unitById, walkable, wardOf } from './game/board';
 import { CREW, FOES, WARDS, type CrewKind, type FoeKind, type WardKind } from './game/kinds';
 import type { Battle, Command, Prop, Unit } from './game/state';
@@ -105,6 +106,28 @@ const strikes = (b: Battle, unit: Unit, foe: Unit) =>
  * where nothing free does anything. What hurts friends or loses the dare is only offered if nothing else reaches.
  */
 export const bestStrike = (b: Battle, unit: Unit, foe: Unit): Strike | null => strikes(b, unit, foe)[0]?.command ?? null;
+
+/**
+ * The best way to set this barrel off from here, if that costs a creature something and nobody of ours, and spoils nothing. Nothing where it
+ * is about to roll into what tilts the ship, or to jam the drill: then it is worth more where it stands.
+ */
+export const bestBlast = (b: Battle, unit: Unit, barrel: Prop): Strike | null => {
+  if (barrel.kind !== 'barrel' || unit.acted || lotOf(b, barrel.id)) return null;
+  const foes = b.units.filter(({ side }) => side === 'foe');
+  const found = blows(unit).flatMap((attack) => {
+    const at = targets(b, unit, attack).find((cell) => same(cell, barrel) && allowed(b, { do: 'attack', id: unit.id, attack, at: { x: cell.x, y: cell.y } }));
+    if (!at) return [];
+    const command = { do: 'attack', id: unit.id, attack, at: { x: at.x, y: at.y } } as const;
+    const { battle: after, events } = run(b, command);
+    const ours = (now: Battle): number => now.units.reduce((sum, { side, hp }) => sum + (side === 'crew' ? hp : 0), wardOf(now)?.hp ?? 0);
+    // Fire burns on when the turn ends: that counts too, for both sides.
+    const [idle, night] = [dusk(b), after.result === 'playing' ? dusk(after) : after];
+    if (after.props.some(({ id }) => id === barrel.id) || ours(after) < ours(b) || ours(night) < ours(idle) || darkened(events).length > 0 || (b.dare?.state === 'open' && night.dare?.state === 'failed' && idle.dare?.state !== 'failed')) return [];
+    const loss = foes.reduce((sum, { id, hp }) => sum + hp - (unitById(after, id)?.hp ?? 0), 0);
+    return loss > 0 ? [{ command, loss, free: attackOf(unit, attack).charges === undefined }] : [];
+  });
+  return found.sort((one, two) => Number(two.free) - Number(one.free) || two.loss - one.loss)[0]?.command ?? null;
+};
 
 /** Even the best way to hit it from here hurts a friend or what they guard, or spoils something: it never takes the place of what was meant. */
 export const spoiling = (b: Battle, unit: Unit, foe: Unit): boolean => {

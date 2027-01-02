@@ -147,7 +147,8 @@ export const forDare = (b: Battle, does: readonly Command[]): string => {
   if (isMet(then) && !isMet(now)) return t('And that is the dare.');
   if (dare.kind !== 'many') return then.count > now.count ? t('That makes {n} of {all} for the dare.', { n: then.count, all: dare.n }) : '';
   const next = isMet(now) ? null : fells(last);
-  return next ? t('Then {name}: {n} at once.', next) : '';
+  // Whoever can do it already owes nothing to this order.
+  return next && !fells(b) ? t('Then {name}: {n} at once.', next) : '';
 };
 
 /** So much less than before whoever does this loses when the turn ends, if anything is left of it. */
