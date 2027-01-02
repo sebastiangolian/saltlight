@@ -55,6 +55,13 @@ export const noWay = (b: Battle, unit: Unit, cell: Cell): { title: string; text:
   return { title: t('No way through.'), text: thing ? IN_THE_WAY[thing.kind]! : t('Nobody gets there on foot.') };
 };
 
+/** Somebody could walk to this cell in this turn, were it not for the creatures in the way. */
+export const isBarred = (b: Battle, unit: Unit, cell: Cell): boolean => {
+  if (unit.moved || unit.held || unitAt(b, cell)) return false;
+  const gets = (units: readonly Unit[]): boolean => reachable({ ...b, units: [...units] }, unit).some((one) => same(one, cell));
+  return !gets(b.units) && gets(b.units.filter(({ side }) => side === 'crew'));
+};
+
 /** The attacks somebody can hurt with now. */
 const blows = (unit: Unit): AttackId[] => unit.attacks.filter((id) => attackOf(unit, id).damage > 0 && unit.charges[id] !== 0);
 

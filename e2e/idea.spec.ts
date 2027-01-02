@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Command } from '../src/game/state';
-import { go, open, settled, unit, veteran, watch } from './helpers';
+import { go, open, settled, tapCell, unit, veteran, watch } from './helpers';
 
 const slow = { timeout: 60_000 };
 const { crew: { mara, rook } } = veteran();
@@ -44,6 +44,8 @@ test('on Calm a button beside the hint shows the whole move, a step at a time, a
   expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
   await bulb(page).tap();
   await expect(page.locator('.hint')).toContainText('Shuck may fall this very turn. Let Mara try.', slow);
+  // With a small picture of the creature: not everybody knows the name.
+  await expect(page.locator('.hint img')).toBeVisible();
   expect(await pending(page)).toBeNull();
   await unveil(page).tap();
   // First the walk, with the reason, said by whoever would go.
@@ -66,6 +68,66 @@ test('on Calm a button beside the hint shows the whole move, a step at a time, a
   await agree(page);
   await expect.poll(() => page.evaluate(() => window.app.play!.battle.units.filter(({ side }) => side === 'foe').length), slow).toBe(0);
   expect(errors).toEqual([]);
+});
+
+test('a second yes that comes while somebody still walks throws nothing away', async ({ page }) => {
+  await open(page, third());
+  await go(page, 'The Infirmary');
+  await alone(page);
+  await ask(page);
+  const early = await page.evaluate(() => {
+    const play = window.app.play as unknown as { posed: { at: number }; confirm: () => Promise<void>; select: (id: number) => void; busy: boolean; battle: { units: { id: number; kind: string }[] } };
+    play.posed.at = -9999;
+    void play.confirm();
+    const yes = document.querySelector<HTMLElement>('.hint .yes');
+    yes?.click();
+    // And a finger on whoever walks there, which waits until they stand.
+    play.select(play.battle.units.find(({ kind }) => kind === 'mara')!.id);
+    return [play.busy, yes?.classList.contains('early')];
+  });
+  expect(early).toEqual([true, true]);
+  await settled(page);
+  expect(await pending(page)).toMatchObject({ do: 'attack' });
+  await agree(page);
+  await expect.poll(() => page.evaluate(() => window.app.play!.battle.units.filter(({ side }) => side === 'foe').length), slow).toBe(0);
+});
+
+test('the move can be shown under a hint to end the turn as well', async ({ page }) => {
+  await open(page, third());
+  await go(page, 'The Infirmary');
+  await alone(page);
+  await page.evaluate(() => {
+    const play = window.app.play!;
+    play.battle = { ...play.battle, units: play.battle.units.map((one) => (one.kind === 'mara' ? { ...one, moved: true } : one)) };
+    play.view.show(play.battle);
+    play.refresh();
+  });
+  await bulb(page).tap();
+  await expect(page.locator('.hint')).toContainText('You can end the turn.', slow);
+  await unveil(page).tap();
+  await expect(yes(page)).toBeVisible(slow);
+  expect(await pending(page)).toEqual({ do: 'end' });
+});
+
+test('soles that creatures shut the way to are fainter, and the first tap on them says why', async ({ page }) => {
+  await open(page, veteran());
+  await go(page, 'The Boiler House');
+  await page.evaluate(() => {
+    const play = window.app.play!;
+    const kind = (name: string) => play.battle.units.find((one) => one.kind === name)!;
+    const foe = play.battle.units.find(({ side }) => side === 'foe')!;
+    const lamp = play.battle.props.find((prop) => prop.kind === 'lamp')!;
+    play.battle = { ...play.battle, terrain: play.battle.terrain.map(() => 'floor'), marks: [], waves: {}, props: [{ ...lamp, x: 3, y: 5, lit: false }], units: [{ ...kind('mara'), x: 3, y: 7 }, { ...foe, kind: 'shuck', size: 1, x: 4, y: 6, hp: 3, intents: [] }] };
+    play.view.show(play.battle);
+    play.select(kind('mara').id);
+  });
+  await tapCell(page, 3, 5);
+  const marks = () => page.evaluate(() => { const { stand = [], barred = [] } = (window.app.play as unknown as { painted: { stand?: number[]; barred?: number[] } }).painted; return { stand, barred }; });
+  const at = (x: number, y: number) => page.evaluate(([cx, cy]) => cy! * window.app.play!.battle.w + cx!, [x, y]);
+  await expect.poll(async () => (await marks()).barred, slow).toEqual([await at(4, 5)]);
+  expect((await marks()).stand).toContain(await at(2, 5));
+  await tapCell(page, 4, 5);
+  await expect(page.locator('.hint')).toContainText('No way through. Shuck is in the way.', slow);
 });
 
 test('the whole move is there once a turn, the hint always, and two quick taps are no yes', async ({ page }) => {

@@ -69,7 +69,7 @@ TypeScript and [Three.js](https://threejs.org/), without a game engine, download
 | `src/audio` | Synthesiser: effects and music that writes itself |
 | `src/ui` | Display, pages and icons in HTML and CSS, the charts and the films in SVG |
 | `src/play.ts` | Turns taps into commands, and events into animations |
-| `src/game/thinker.ts` | Finds a good order. The light bulb asks it, and so do the players of the tests. `src/hint.ts` makes a hint of it that gives neither the attack nor the cell away, `src/idea.ts` says all of it, for Calm |
+| `src/game/thinker.ts` | Finds a good order. The light bulb asks it, and so do the players of the tests. `src/lead.ts` takes another good order where the best one would pass over somebody in danger, `src/hint.ts` makes a hint of it that gives neither the attack nor the cell away, `src/idea.ts` says all of it, for Calm |
 | `src/game/sense.ts` | What counts only for the light bulb, so that no move it shows is wasted or leads away from the goal |
 | `src/game/bold.ts` | What a dare changes for the light bulb, and when a dare is out of reach |
 | `src/reel.ts` | The last blow of a won battle once more, slowly and from close by. `src/game/moment.ts` picks it |

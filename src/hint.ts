@@ -1,8 +1,8 @@
-import { walk, type Cell } from './core/grid';
+import { same, walk, type Cell } from './core/grid';
 import { t } from './core/lang';
 import { shownBy } from './foretell';
-import { dusk, floodIn, floodRow, nightfall, run } from './game/battle';
-import { distances, goalLamps, terrain, unitById, wardOf } from './game/board';
+import { allowed, dusk, floodIn, floodRow, nightfall, run } from './game/battle';
+import { attackOf, distances, goalLamps, isLit, lightOf, reachable, terrain, unitById, wardOf } from './game/board';
 import { isOpen } from './game/bold';
 import { FOES, WARDS, type FoeKind } from './game/kinds';
 import { home } from './game/sense';
@@ -20,7 +20,10 @@ export interface Spot extends Cell { size: number }
 export type HintKind =
   | 'end' | 'wins' | 'home' | 'ward' | 'falls' | 'dare' | 'goalLamp' | 'chest' | 'lamp' | 'pump' | 'health' | 'hurt' | 'toChest' | 'toLamp'
   | 'water' | 'own' | 'barrel' | 'fire' | 'sharp' | 'stuck' | 'several' | 'crash' | 'light' | 'fells' | 'reach' | 'keg' | 'help'
-  | 'ring' | 'sea' | 'exit' | 'self' | 'closer' | 'place';
+  | 'ring' | 'sea' | 'exit' | 'leave' | 'stop' | 'path' | 'shield' | 'self' | 'closer' | 'place';
+
+/** What somebody has to get to, in the word that the goal of the mission uses. Elsewhere it is the way out. */
+export type Haven = 'gate' | 'wreck' | 'tug';
 
 export interface Hint {
   kind: HintKind;
@@ -29,7 +32,18 @@ export interface Hint {
   who: number | null;
   /** That person and what it is about. */
   lit: readonly Spot[];
+  /** The creature that it speaks of, for a small picture: nobody knows all the names in the first missions. */
+  foe?: FoeKind;
+  /** Whom it says to be in danger. */
+  hurts?: number;
 }
+
+/** So much is a lot to lose by the end of this turn: three, or half of what is left. */
+export const isDire = (hp: number, left: number): boolean => hp - left >= 3 || (hp > left && (hp - left) * 2 >= hp);
+/** That is a real help: nobody falls who would have, nothing is lost any more, or half of it, or two less. */
+export const isHelp = (hp: number, idle: number, left: number): boolean => left > idle && (idle <= 0 || left >= hp || (hp - left) * 2 <= hp - idle || left - idle >= 2);
+/** How badly off somebody is: whoever falls first, and then by the share of what they have left. */
+export const plight = (hp: number, left: number): number => (left <= 0 ? 2 : Math.max(0, hp - left) / hp);
 
 type Thing = Unit | Prop;
 const spot = (one: Thing | Cell): Spot => ({ x: one.x, y: one.y, size: 'size' in one ? one.size : 1 });
@@ -48,8 +62,23 @@ const strikers = (b: Battle, events: readonly Event[], id: number): Unit[] => {
   return b.units.filter((unit) => isFoe(unit) && ids.has(unit.id));
 };
 
-/** What a blow does that can be found by looking at the board. The first of these that is true is said. */
-const way = (b: Battle, blow: Extract<Command, { do: 'attack' }>, last: Battle): { kind: HintKind; text: string; about: readonly (Thing | Cell)[] } | null => {
+const inDark = (foe: Unit): string => t('{name} stands in the dark, where blows count half.', { name: foeName(foe) });
+
+/** Why this creature and not another one. */
+const whyThis = (b: Battle, me: Unit, foe: Unit, events: readonly Event[]): string => {
+  const others = b.units.filter((one) => isFoe(one) && one.id !== foe.id);
+  const name = foeName(foe);
+  if (others.length === 0) return t('Only {name} is here right now.', { name });
+  if (others.every(({ hp }) => hp > foe.hp)) return t('{name} has the least health of them now.', { name });
+  if (blows(events).some(({ by, whom }) => by === foe.id && b.units.some((one) => isCrew(one) && one.id === whom))) return t('{name} is about to strike.', { name });
+  const light = lightOf(b);
+  if (isLit(b, foe, light) && others.some((one) => !isLit(b, one, light))) return t('{name} stands in the light, where blows count in full.', { name });
+  if (others.every((one) => walk(one, me) >= walk(foe, me))) return t('{name} is the nearest.', { name });
+  return t('{name} is within reach.', { name });
+};
+
+/** What a blow does that can be found by looking at the board. The first of these that is true is said. `seen` is the board before the walk that leads to it. */
+const way = (b: Battle, blow: Extract<Command, { do: 'attack' }>, last: Battle, seen: { b: Battle; events: readonly Event[] }): { kind: HintKind; text: string; about: readonly (Thing | Cell)[] } | null => {
   const who = nameOf(unitById(b, blow.id)!);
   const there = b.units.filter(isFoe);
   const { events } = run(b, blow);
@@ -83,16 +112,38 @@ const way = (b: Battle, blow: Extract<Command, { do: 'attack' }>, last: Battle):
   const gone = there.find(({ id }) => !unitById(last, id)) ?? there.find(({ id }) => unitById(now.battle, id) && !unitById(then.battle, id));
   if (gone) return { kind: 'fells', text: t('{name} may fall this very turn. Let {who} try.', { name: foeName(gone), who }), about: [gone] };
   const [shown] = [...shownBy(b, last)].map((id) => unitById(b, id)!);
-  if (shown) return { kind: 'light', text: t('{name} stands in the dark, where blows count half. {who} can bring light.', { name: foeName(shown), who }), about: [shown] };
-  if (hit[0]) return { kind: 'reach', text: t('{name} is within reach. Let {who} strike.', { name: foeName(hit[0]), who }), about: [hit[0]] };
+  // How they bring light, in general words: not everybody has any.
+  const { lamp, light } = attackOf(unitById(b, blow.id)!, blow.attack);
+  const how = !shown ? '' : lamp ? t('Let {who} put up a lamp.', { who }) : light ? t('Let {who} throw some light there.', { who }) : events.some(is('fire')) ? t('Let {who} start a fire there.', { who }) : events.some((event) => event.t === 'push' && event.id === shown.id) ? t('Let {who} get that creature into the light.', { who }) : '';
+  if (shown && how) return { kind: 'light', text: `${inDark(shown)} ${how}`, about: [shown] };
+  if (hit[0]) return { kind: 'reach', text: `${whyThis(seen.b, unitById(seen.b, blow.id)!, unitById(seen.b, hit[0].id) ?? hit[0], seen.events)} ${t('Let {who} strike.', { who })}`, about: [hit[0]] };
   const put = last.props.find(({ id, kind }) => kind === 'barrel' && !b.props.some((prop) => prop.id === id));
   const [near] = put ? [...there].sort((one, two) => walk(one, put) - walk(two, put)) : [];
   if (near) return { kind: 'keg', text: t('{name} could walk into a trap. Let {who} set one.', { name: foeName(near), who }), about: [near] };
   return null;
 };
 
-/** What to say instead of this order. `does` is a good one, as the thinker finds it. */
-export const hintOf = (b: Battle, does: readonly Command[]): Hint => {
+/** The cells from which this person would be a good deal better off at the end of the turn than here. */
+const havens = (b: Battle, one: Unit, idle: number, cells: readonly Cell[]): Cell[] =>
+  cells.filter(({ x, y }) => {
+    const { battle } = run(b, { do: 'move', id: one.id, to: { x, y } });
+    const left = unitById(battle.result === 'playing' ? dusk(battle) : battle, one.id)?.hp ?? 0;
+    return isHelp(one.hp, idle, left) && !isDire(one.hp, left);
+  });
+
+/** Nowhere to go from here helps this person, and after this blow there is such a cell. */
+export const opens = (b: Battle, after: Battle, one: Unit): boolean => {
+  const there = unitById(after, one.id);
+  if (one.moved || !there || there.moved || after.result !== 'playing') return false;
+  const goes = (board: Battle, who: Unit): Cell[] => reachable(board, who).filter(({ path }) => path.length > 0);
+  const [old, now] = [goes(b, one), goes(after, there)];
+  const fresh = now.filter((cell) => !old.some((known) => same(known, cell)));
+  const idle = unitById(dusk(b), one.id)?.hp ?? 0;
+  return fresh.length > 0 && havens(after, there, idle, fresh).length > 0 && havens(b, one, idle, old).length === 0;
+};
+
+/** What to say instead of this order. `does` is a good one, as `leading` finds it. */
+export const hintOf = (b: Battle, does: readonly Command[], haven?: Haven): Hint => {
   const [first] = does;
   const quiet = (kind: HintKind, text: string): Hint => ({ kind, text, who: null, lit: [] });
   if (!first || !('id' in first)) {
@@ -105,7 +156,10 @@ export const hintOf = (b: Battle, does: readonly Command[]): Hint => {
   const last = after(b, does);
   const [now, then] = [nightfall(b), last.result === 'playing' ? nightfall(last) : { battle: last, events: [] as readonly Event[] }];
   const [idle, night] = [now.battle, then.battle];
-  const said = (kind: HintKind, text: string, ...about: readonly (Thing | Cell)[]): Hint => ({ kind, text, who: me.id, lit: [me, ...about.filter((one) => one !== me)].map(spot) });
+  const said = (kind: HintKind, text: string, ...about: readonly (Thing | Cell)[]): Hint => {
+    const foe = about.find((one): one is Unit => 'side' in one && one.side === 'foe');
+    return { kind, text, who: me.id, lit: [me, ...about.filter((one) => one !== me)].map(spot), ...(foe && (kind === 'stop' || text.includes(foeName(foe))) ? { foe: foe.kind as FoeKind } : {}) };
+  };
   const foes = b.units.filter(isFoe);
   const strike = does.at(-1)!;
   const hit = foes.filter(({ id, hp }) => (unitById(last, id)?.hp ?? 0) < hp);
@@ -124,10 +178,14 @@ export const hintOf = (b: Battle, does: readonly Command[]): Hint => {
   const dear = price.me || price.others.length > 0;
   const ward = wardOf(b);
   const begins = (id: number): boolean => strikers(b, now.events, id).some((one) => lost(one, last) > 0) || (strikers(b, now.events, id).length > strikers(last, then.events, id).length);
+  /** What somebody, or what is guarded, has left when the turn ends. */
+  const left = (one: Thing, end: Battle): number => (one.hp ?? 0) - lost(one, end);
+  const dire = isDire(me.hp, left(me, idle));
+  const still = isDire(me.hp, left(me, night));
   const rescue = (kind: HintKind, name: string, one: Thing, saved: boolean, breaks: boolean): Hint => {
     const needs = breaks ? t('{name} will break if nothing is done.', { name }) : t('{name} will fall if nothing is done.', { name });
-    const helps = !saved ? t('{who} can begin.', { who }) : dear ? t('{who} can prevent it, but somebody will fall.', { who }) : t('{who} can prevent it.', { who });
-    return said(kind, `${needs} ${helps}`, one);
+    const helps = !saved ? (still ? t('{who} can begin, but will get hurt.', { who }) : t('{who} can begin.', { who })) : dear ? t('{who} can prevent it, but somebody will fall.', { who }) : still ? t('{who} can prevent it, but will get hurt.', { who }) : dire ? t('{who} can prevent it, and get out of harm too.', { who }) : t('{who} can prevent it.', { who });
+    return { ...said(kind, `${needs} ${helps}`, one), hurts: one.id };
   };
   if (ward && wardOf(idle)?.hp === 0) {
     const saved = (wardOf(night)?.hp ?? 0) > 0;
@@ -136,71 +194,113 @@ export const hintOf = (b: Battle, does: readonly Command[]): Hint => {
   const people = b.units.filter(isCrew);
   const lostOnes = people.filter(({ id }) => !unitById(idle, id));
   const saved = lostOnes.find(({ id }) => unitById(night, id));
-  if (saved === me) return said('falls', dear ? t('{who} will fall if nothing is done, but can still get out of it. Somebody else will fall then.', { who }) : t('{who} will fall if nothing is done, but can still get out of it.', { who }), ...strikers(b, now.events, me.id).slice(0, 1));
+  if (saved === me) return { ...said('falls', dear ? t('{who} will fall if nothing is done, but can still get out of it. Somebody else will fall then.', { who }) : t('{who} will fall if nothing is done, but can still get out of it.', { who }), ...strikers(b, now.events, me.id).slice(0, 1)), hurts: me.id };
   if (saved) return rescue('falls', nameOf(saved), saved, true, false);
   const begun = lostOnes.find(({ id }) => id !== me.id && begins(id));
   if (begun) return rescue('falls', nameOf(begun), begun, false, false);
 
-  const dared = forDare(b, does);
-  if (dared) return said('dare', dared === t('Otherwise the dare is lost.') ? t('The dare is lost if nothing is done. {who} can prevent it.', { who }) : dared === t('And that is the dare.') ? t('{who} can win the dare now.', { who }) : t('{who} can get you further with the dare.', { who }), ...hit.slice(0, 1));
+  // Whom it keeps from harm, the worst off first. Before anything else if that is much, or if whoever would do something else is in danger themselves.
+  const plights = [...(ward ? [ward] : []), ...people].map((one) => ({ one, worst: plight(one.hp, left(one, idle)) })).sort((a, z) => z.worst - a.worst);
+  const aided = plights.find(({ one, worst }) => worst > 0 && isHelp(one.hp, left(one, idle), left(one, night)))?.one;
+  const aid = (): Hint => {
+    if (aided === me) return { ...lever(), hurts: me.id };
+    const name = 'side' in aided! ? nameOf(aided) : WARDS[ward!.kind].name;
+    const worse = plight(me.hp, left(me, idle)) > plight(aided!.hp, left(aided!, idle));
+    const helps = still || (worse && left(me, night) < me.hp) ? t('{who} can help, but will get hurt too.', { who }) : dire || worse ? t('{who} can help, and get out of harm too.', { who }) : t('{who} can help.', { who });
+    return { ...said('hurt', `${t('{name} will get hurt if nothing is done.', { name })} ${helps}`, aided!), hurts: aided!.id };
+  };
+  /** What can be done about the blow that is meant for whoever does this. */
+  const lever = (): Hint => {
+    const walks = does.find(({ do: what }) => what === 'move');
+    const before = strikers(b, now.events, me.id);
+    if (first.do === 'attack' && walks && opens(b, run(b, first).battle, me)) return said('path', t('{who} will get hurt here. A way out has to be made first.', { who }), ...foes.filter((foe) => { const later = unitById(last, foe.id); return !later || !same(later, foe); }).slice(0, 1));
+    const alone = walks && allowed(b, walks) ? run(b, walks).battle : null;
+    const safer = alone && (alone.result === 'playing' ? left(me, dusk(alone)) : me.hp);
+    if (safer !== null && isHelp(me.hp, left(me, idle), safer)) {
+      const use = leads();
+      if (use) return said('leave', `${t('{who} stands in a bad place.', { who })} ${use.text}`, ...use.about);
+      return safer >= me.hp ? said('leave', t('{who} will get hurt here, but can still walk away.', { who }), ...before.slice(0, 1)) : said('self', t('{who} will get hurt here. Elsewhere it is less.', { who }), ...before.slice(0, 1));
+    }
+    const stopped = before.find(({ id }) => !strikers(last, then.events, me.id).some((one) => one.id === id));
+    const put = last.props.some(({ id }) => !b.props.some((prop) => prop.id === id));
+    if (stopped && put) return said('shield', t('{who} will get hurt here. Something could stand in the way.', { who }), stopped);
+    if (stopped) return said('stop', t('{who} will get hurt here. That creature can be stopped.', { who }), stopped);
+    return said('self', t('{who} will get hurt here, but it need not be so bad.', { who }), ...before.slice(0, 1));
+  };
+  /** What walking away is good for besides. */
+  const leads = (): { text: string; about: readonly (Thing | Cell)[] } | null => {
+    if (strike.do === 'kindle') return { text: t('There is time to walk away and light that lamp.'), about: b.props.filter(({ id }) => id === strike.lamp) };
+    if (strike.do === 'pump') return { text: t('There is time to walk away and work the pump.'), about: b.props.filter(({ id }) => id === strike.pump) };
+    if (last.crates > b.crates) return { text: t('There is time to walk away to that chest.'), about: b.props.filter(({ id, kind }) => kind === 'crate' && !last.props.some((prop) => prop.id === id)).slice(0, 1) };
+    return null;
+  };
+  if (aided && dire) return aid();
+  const freed = strike.do === 'attack' ? plights.find(({ one }) => one !== me && 'side' in one && isDire(one.hp, left(one, idle)) && opens(b, last, one))?.one : undefined;
+  if (freed) return { ...said('path', `${left(freed, idle) > 0 ? t('{name} will get hurt here.', { name: nameOf(freed as Unit) }) : t('{name} will fall if nothing is done.', { name: nameOf(freed as Unit) })} ${still ? t('{who} can make a way out, but will get hurt too.', { who }) : t('{who} can make a way out.', { who })}`, freed), hurts: freed.id };
+  /** Everything else, the first of it that is true. */
+  const chain = (): Hint => {
+    const dared = forDare(b, does);
+    if (dared) return said('dare', dared === t('Otherwise the dare is lost.') ? t('The dare is lost if nothing is done. {who} can prevent it.', { who }) : dared === t('And that is the dare.') ? t('{who} can win the dare now.', { who }) : t('{who} can get you further with the dare.', { who }), ...hit.slice(0, 1));
 
-  // What the mission is about.
-  const counted = goalLamps(b);
-  const snuffed = b.props.find((prop) => prop.kind === 'lamp' && prop.lit && (b.goal.kind !== 'lamps' || counted.includes(prop)) && !idle.props.some(({ id, lit }) => id === prop.id && lit) && night.props.some(({ id, lit }) => id === prop.id && lit));
-  const eater = snuffed && strikers(b, now.events, snuffed.id)[0];
-  const dark = eater && said('goalLamp', t('{name} is about to put out a lamp. {who} can prevent it.', { name: foeName(eater), who }), eater);
-  if (dark && b.goal.kind === 'lamps') return dark;
-  const opened = last.crates > b.crates ? b.props.find(({ id, kind }) => kind === 'crate' && !last.props.some((prop) => prop.id === id)) : undefined;
-  const fetched = opened && said('chest', t('That chest can be had this turn. {who} can get to it.', { who }), opened);
-  if (fetched && b.goal.kind === 'gather') return fetched;
-  const lamp = strike.do === 'kindle' ? b.props.find(({ id }) => id === strike.lamp) : undefined;
-  if (lamp && b.goal.kind === 'lamps' && counted.includes(lamp)) return said('lamp', t('That lamp is still dark. {who} can light it this turn.', { who }), lamp);
+    if (aided && isDire(aided.hp, left(aided, idle))) return aid();
 
-  // Whom it keeps from harm.
-  const harmed = [...(ward ? [ward] : []), ...people].map((other) => ({ other, n: lost(other, idle) - lost(other, night) })).filter(({ other, n }) => n > 0 && other !== me && lost(other, idle) > 0).sort((a, z) => z.n - a.n);
-  if (harmed[0]) {
-    const { other } = harmed[0];
-    return said('hurt', t('{name} will get hurt if nothing is done. {who} can help.', { name: 'side' in other ? nameOf(other) : WARDS[ward!.kind].name, who }), other);
-  }
-  if (dark) return dark;
-  if (fetched) return fetched;
-  if (lamp) return said('lamp', t('That lamp would help. {who} can light it this turn.', { who }), lamp);
-  if (strike.do === 'pump') return said('pump', t('The pump holds the sea back for a turn. {who} can get to it.', { who }), b.props.find(({ id }) => id === strike.pump)!);
+    // What the mission is about.
+    const counted = goalLamps(b);
+    const snuffed = b.props.find((prop) => prop.kind === 'lamp' && prop.lit && (b.goal.kind !== 'lamps' || counted.includes(prop)) && !idle.props.some(({ id, lit }) => id === prop.id && lit) && night.props.some(({ id, lit }) => id === prop.id && lit));
+    const eater = snuffed && strikers(b, now.events, snuffed.id)[0];
+    const dark = eater && said('goalLamp', t('{name} is about to put out a lamp. {who} can prevent it.', { name: foeName(eater), who }), eater);
+    if (dark && b.goal.kind === 'lamps') return dark;
+    const opened = last.crates > b.crates ? b.props.find(({ id, kind }) => kind === 'crate' && !last.props.some((prop) => prop.id === id)) : undefined;
+    const fetched = opened && said('chest', t('That chest can be had this turn. {who} can get to it.', { who }), opened);
+    if (fetched && b.goal.kind === 'gather') return fetched;
+    const lamp = strike.do === 'kindle' ? b.props.find(({ id }) => id === strike.lamp) : undefined;
+    if (lamp && b.goal.kind === 'lamps' && counted.includes(lamp)) return said('lamp', t('That lamp is still dark. {who} can light it this turn.', { who }), lamp);
 
-  const near = nears(b, last);
-  if (near) {
-    const things = near === 'chest' ? b.props.filter(({ kind }) => kind === 'crate') : counted.filter(({ lit }) => !lit);
-    const end = unitById(last, me.id)!;
-    const steps = things.map((thing) => ({ thing, far: distances(b, me, [thing]) })).sort((a, z) => a.far[end.y * b.w + end.x]! - z.far[end.y * b.w + end.x]!)[0]!;
-    const from = (unit: Unit): number => steps.far[unit.y * b.w + unit.x]!;
-    const nearest = people.every((other) => other === me || from(other) > from(me));
-    const alone = things.length === 1;
-    const what = near === 'chest' ? (alone ? t('One chest is left.') : t('It is time to set out for the next chest.')) : alone ? t('One lamp is still dark.') : t('It is time to set out for the next dark lamp.');
-    return said(near === 'chest' ? 'toChest' : 'toLamp', `${what} ${nearest ? t('{who} is the nearest.', { who }) : t('Let {who} go there.', { who })}`, steps.thing);
-  }
+    if (aided && aided !== me) return aid();
+    if (dark) return dark;
+    if (fetched) return fetched;
+    if (lamp) return said('lamp', t('That lamp would help. {who} can light it this turn.', { who }), lamp);
+    if (strike.do === 'pump') return said('pump', t('The pump holds the sea back for a turn. {who} can get to it.', { who }), b.props.find(({ id }) => id === strike.pump)!);
 
-  if (strike.do === 'attack') {
-    const walked = does.length > 1 ? run(b, first).battle : b;
-    const found = way(walked, strike, last);
-    if (found) return said(found.kind, found.text, ...found.about.map((thing) => ('id' in thing && (unitById(b, thing.id) ?? b.props.find(({ id }) => id === thing.id))) || thing));
-  }
+    const near = nears(b, last);
+    if (near) {
+      const things = near === 'chest' ? b.props.filter(({ kind }) => kind === 'crate') : counted.filter(({ lit }) => !lit);
+      const end = unitById(last, me.id)!;
+      const steps = things.map((thing) => ({ thing, far: distances(b, me, [thing]) })).sort((a, z) => a.far[end.y * b.w + end.x]! - z.far[end.y * b.w + end.x]!)[0]!;
+      const from = (unit: Unit): number => steps.far[unit.y * b.w + unit.x]!;
+      const nearest = people.every((other) => other === me || from(other) > from(me));
+      const alone = things.length === 1;
+      const what = near === 'chest' ? (alone ? t('One chest is left.') : t('It is time to set out for the next chest.')) : alone ? t('One lamp is still dark.') : t('It is time to set out for the next dark lamp.');
+      return said(near === 'chest' ? 'toChest' : 'toLamp', `${what} ${nearest ? t('{who} is the nearest.', { who }) : t('Let {who} go there.', { who })}`, steps.thing);
+    }
 
-  // What is left is a walk, for its own sake.
-  const end = unitById(last, me.id);
-  const aid = end && end.hp > me.hp ? b.props.find(({ id, kind }) => kind !== 'barrel' && !last.props.some((prop) => prop.id === id)) : undefined;
-  if (aid) return said('health', t('{who} can get some health back now.', { who }), aid);
-  const emerges = (events: readonly Event[]): number => events.filter(({ t: what }) => what === 'emerge').length;
-  const ring = b.marks.find((mark) => [...last.units.filter(isCrew), ...last.props].some((thing) => thing.x === mark.x && thing.y === mark.y) && ![...b.units, ...b.props].some((thing) => thing.x === mark.x && thing.y === mark.y));
-  if (ring && emerges(then.events) < emerges(now.events)) return said('ring', t('Something is about to come up at the ring. {who} can prevent it.', { who }), ring);
-  if (end && floodIn(b) <= 1 && floodRow(b) === me.y && end.y !== me.y) return said('sea', t('The sea takes this row next. Let {who} get away from it.', { who }));
-  const relief = lost(me, idle) - lost(me, night);
-  if (relief > 0) return said('self', lost(me, night) <= 0 ? t('{who} will get hurt here, but can still get out of it.', { who }) : t('{who} will get hurt here, but it need not be so bad.', { who }), ...strikers(b, now.events, me.id).slice(0, 1));
-  const gate = b.goal.kind === 'exit' ? b.terrain.flatMap((kind, i): Cell[] => (kind === 'exit' ? [{ x: i % b.w, y: Math.floor(i / b.w) }] : [])) : [];
-  if (end && gate.length > 0) {
-    const far = distances(b, me, gate);
-    if (terrain(b, me) !== 'exit' && far[end.y * b.w + end.x]! < far[me.y * b.w + me.x]!) return said('exit', t('The way out is what counts now. Let {who} go on.', { who }), ...gate);
-  }
-  const least = (from: Cell): number => Math.min(...foes.map((foe) => walk(foe, from)));
-  if (end && least(me) > 2 && least(end) < least(me)) return said('closer', t('The creatures are still some way off. Let {who} go closer.', { who }), [...foes].sort((a, z) => walk(a, end) - walk(z, end))[0]!);
-  return said('place', t('{who} can find a better place.', { who }));
+    if (strike.do === 'attack') {
+      const walked = does.length > 1 ? run(b, first).battle : b;
+      const found = way(walked, strike, last, { b, events: now.events });
+      if (found && !(found.kind === 'reach' && aided)) return said(found.kind, found.text, ...found.about.map((thing) => ('id' in thing && (unitById(b, thing.id) ?? b.props.find(({ id }) => id === thing.id))) || thing));
+    }
+
+    // What is left is a walk, for its own sake.
+    const end = unitById(last, me.id);
+    const cure = end && end.hp > me.hp ? b.props.find(({ id, kind }) => kind !== 'barrel' && !last.props.some((prop) => prop.id === id)) : undefined;
+    if (cure) return said('health', t('{who} can get some health back now.', { who }), cure);
+    const emerges = (events: readonly Event[]): number => events.filter(({ t: what }) => what === 'emerge').length;
+    const ring = b.marks.find((mark) => [...last.units.filter(isCrew), ...last.props].some((thing) => thing.x === mark.x && thing.y === mark.y) && ![...b.units, ...b.props].some((thing) => thing.x === mark.x && thing.y === mark.y));
+    if (ring && emerges(then.events) < emerges(now.events)) return said('ring', t('Something is about to come up at the ring. {who} can prevent it.', { who }), ring);
+    if (end && floodIn(b) <= 1 && floodRow(b) === me.y && end.y !== me.y) return said('sea', t('The sea takes this row next. Let {who} get away from it.', { who }));
+    if (aided) return aid();
+    const gate = b.goal.kind === 'exit' ? b.terrain.flatMap((kind, i): Cell[] => (kind === 'exit' ? [{ x: i % b.w, y: Math.floor(i / b.w) }] : [])) : [];
+    if (end && gate.length > 0) {
+      const far = distances(b, me, gate);
+      if (terrain(b, me) !== 'exit' && far[end.y * b.w + end.x]! < far[me.y * b.w + me.x]!) return said('exit', `${haven === 'gate' ? t('Getting to the gate is what counts now.') : haven === 'wreck' ? t('Getting to the wreck is what counts now.') : haven === 'tug' ? t('Getting back to the Petrel is what counts now.') : t('The way out is what counts now.')} ${t('Let {who} go on.', { who })}`, ...gate);
+    }
+    const least = (from: Cell): number => Math.min(...foes.map((foe) => walk(foe, from)));
+    if (end && least(me) > 2 && least(end) < least(me)) return said('closer', t('The creatures are still some way off. Let {who} go closer.', { who }), [...foes].sort((a, z) => walk(a, end) - walk(z, end))[0]!);
+    const [shown] = [...shownBy(b, last)].map((id) => unitById(b, id)!);
+    if (shown) return said('light', `${inDark(shown)} ${t('Let {who} take the lantern there.', { who })}`, shown);
+    return said('place', t('{who} can find a better place.', { who }));
+  };
+  const rest = chain();
+  // Whoever stands badly hears that first, whatever else there is to do.
+  return dire && rest.who === me.id ? { ...rest, text: `${t('{who} stands in a bad place.', { who })} ${rest.text}`, hurts: me.id } : rest;
 };
